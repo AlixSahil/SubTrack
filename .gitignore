@@ -20,6 +20,8 @@ mobile/android/
 backend/dist/
 backend/build/
 backend/coverage/
+backend/src/generated/
+backend/.swc-cache/
 
 # Environment files (never commit real secrets)
 .env

@@ -2,7 +2,7 @@
 
 > **Your subscriptions. Your money. Your control.**
 
-SubTrack is a cross-platform subscription management application (Android & iOS) built with React Native (Expo SDK 58), TypeScript, NativeWind, NestJS, Prisma, PostgreSQL, Redis/BullMQ, Supabase Auth, and Gemini AI.
+SubTrack is a cross-platform subscription management application (Android & iOS) built with React Native (Expo SDK 58), TypeScript, NativeWind, NestJS 12, Prisma 7, PostgreSQL, Redis/BullMQ, Supabase Auth, and Gemini AI.
 
 > **Important Product Scope:** SubTrack is a subscription tracking and reminder application. It does **not** directly charge users for third-party services, cancel external subscriptions, hold bank credentials, or control payment mandates.
 
@@ -13,38 +13,55 @@ SubTrack is a cross-platform subscription management application (Android & iOS)
 ```text
 subtrack/
 ├── mobile/          # Expo SDK 58 + Expo Router + NativeWind v4 cross-platform app
-├── backend/         # NestJS 12 REST API + Prisma + BullMQ workers (Phase 2+)
-├── infrastructure/  # Dockerfiles & Nginx configuration (Phase 2/6)
-├── docs/            # Architecture, implementation plan, progress, release docs
+├── backend/         # NestJS 12 REST API + Prisma 7 + BullMQ workers
+├── infrastructure/  # Dockerfiles & Nginx reverse proxy templates
+├── docs/            # Architecture, database, API, implementation plan, progress
+├── docker-compose.yml
 ├── .env.example     # Environment variable template (no real secrets)
 └── README.md
 ```
 
 ---
 
-## Quick Start (Phase 1 — Mobile App)
+## Quick Start
 
-### Prerequisites
-- Node.js `>= 20.18` (tested on `v24.16.0`)
-- npm `>= 10`
-- Expo Go app on Android/iOS, Android Emulator, iOS Simulator, or modern browser (Web preview)
+### 1. Database & Redis (Docker)
+```bash
+docker compose up -d postgres redis
+```
 
-### Setup
+### 2. Backend API (`backend/`)
+```bash
+cd backend
+cp .env.example .env
+npm install
+npx prisma generate
+npx prisma migrate deploy
+npx prisma db seed
+npm run start:dev
+```
+- API base URL: `http://localhost:3000/api/v1`
+- Swagger UI: `http://localhost:3000/api/docs`
+
+Backend verification commands:
+```bash
+cd backend
+npm run typecheck
+npm run lint
+npm run build
+npm test
+npm run test:e2e
+```
+
+### 3. Mobile App (`mobile/`)
 ```bash
 cd mobile
 cp .env.example .env
 npm install
-```
-
-### Run Development Server
-```bash
-cd mobile
 npx expo start -c
 ```
-- Press `a` for Android emulator, `i` for iOS simulator, or `w` for Web preview.
-- Scan the QR code with Expo Go on a physical device.
 
-### Verification Commands
+Mobile verification commands:
 ```bash
 cd mobile
 npm run typecheck
@@ -56,4 +73,7 @@ npm test
 
 ## Documentation
 - [Implementation Plan](docs/implementation-plan.md)
+- [Architecture](docs/architecture.md)
+- [Database Architecture](docs/database.md)
+- [REST API Specification](docs/api.md)
 - [Progress Tracker](docs/progress.md)
