@@ -28,17 +28,16 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { CURRENCY_OPTIONS } from '@/constants/catalog';
 import { ThemeMode } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
 import { useAppStore } from '@/store/appStore';
 import { useToastStore } from '@/store/toastStore';
 
 export default function SettingsScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const isDemoMode = useAppStore((s) => s.isDemoMode);
-  const subscriptions = useAppStore((s) => s.subscriptions);
+  const { user, isDemoMode, subscriptions } = useWorkspaceData();
+  const { updateProfile } = useWorkspaceMutations();
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
-  const updateProfile = useAppStore((s) => s.updateProfile);
   const updateBudget = useAppStore((s) => s.updateBudget);
   const loadDemoData = useAppStore((s) => s.loadDemoData);
   const clearDemoData = useAppStore((s) => s.clearDemoData);
@@ -68,13 +67,21 @@ export default function SettingsScreen() {
 
   const handleDeleteAccount = async () => {
     setDeleteModalOpen(false);
-    await deleteAccount();
-    showToast({
-      type: 'success',
-      title: 'Account data cleared',
-      message: 'Local credentials and demo records have been removed.',
-    });
-    router.replace('/(auth)/welcome');
+    try {
+      await deleteAccount();
+      showToast({
+        type: 'success',
+        title: 'Account data cleared',
+        message: 'Account credentials and subscription history have been removed.',
+      });
+      router.replace('/(auth)/welcome');
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Account deletion failed',
+        message: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
   };
 
   const renderRow = (
@@ -382,11 +389,19 @@ export default function SettingsScreen() {
             return (
               <Pressable
                 key={opt.code}
-                onPress={() => {
-                  updateProfile({ preferredCurrency: opt.code });
-                  updateBudget({ currency: opt.code });
-                  setCurrencySheetOpen(false);
-                  showToast({ type: 'success', title: `Currency set to ${opt.code}` });
+                onPress={async () => {
+                  try {
+                    await updateProfile.mutateAsync({ preferredCurrency: opt.code });
+                    updateBudget({ currency: opt.code });
+                    setCurrencySheetOpen(false);
+                    showToast({ type: 'success', title: `Currency set to ${opt.code}` });
+                  } catch (err) {
+                    showToast({
+                      type: 'error',
+                      title: 'Update failed',
+                      message: err instanceof Error ? err.message : 'Unable to save currency.',
+                    });
+                  }
                 }}
                 style={{
                   flexDirection: 'row',

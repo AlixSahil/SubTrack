@@ -43,6 +43,7 @@ export default function OnboardingScreen() {
   const [budgetText, setBudgetText] = useState('5000');
   const [nameError, setNameError] = useState<string | undefined>();
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const timezoneChoices = COMMON_TIMEZONES.includes(detectedTimezone)
     ? COMMON_TIMEZONES
@@ -63,28 +64,39 @@ export default function OnboardingScreen() {
     setStep(2);
   };
 
-  const handleFinish = (withNotifications: boolean) => {
-    const parsedBudget = Number(budgetText.replace(/[^0-9.]/g, ''));
-    completeOnboarding({
-      name: name.trim(),
-      preferredCurrency: currency,
-      timezone,
-      defaultReminderDays: reminderDays.length > 0 ? reminderDays : [3, 1],
-      monthlyBudget: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : undefined,
-      notificationsEnabled: withNotifications,
-    });
-    showToast({
-      type: 'success',
-      title: 'Workspace ready',
-      message: 'Add your first subscription to start tracking renewals.',
-    });
-    router.replace('/(tabs)');
+  const handleFinish = async (withNotifications: boolean) => {
+    setSaving(true);
+    try {
+      const parsedBudget = Number(budgetText.replace(/[^0-9.]/g, ''));
+      await completeOnboarding({
+        name: name.trim(),
+        preferredCurrency: currency,
+        timezone,
+        defaultReminderDays: reminderDays.length > 0 ? reminderDays : [3, 1],
+        monthlyBudget: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : undefined,
+        notificationsEnabled: withNotifications,
+      });
+      showToast({
+        type: 'success',
+        title: 'Workspace ready',
+        message: 'Add your first subscription to start tracking renewals.',
+      });
+      router.replace('/(tabs)');
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Setup failed',
+        message: err instanceof Error ? err.message : 'Unable to save preferences.',
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleRequestNotifications = async () => {
     if (Platform.OS === 'web') {
       setNotificationsEnabled(true);
-      handleFinish(true);
+      await handleFinish(true);
       return;
     }
     try {
@@ -98,9 +110,9 @@ export default function OnboardingScreen() {
           message: 'You can enable renewal reminders anytime in Settings.',
         });
       }
-      handleFinish(granted);
+      await handleFinish(granted);
     } catch {
-      handleFinish(false);
+      await handleFinish(false);
     }
   };
 
@@ -335,6 +347,7 @@ export default function OnboardingScreen() {
               label={notificationsEnabled ? 'Reminders Enabled — Finish' : 'Enable Renewal Reminders'}
               size="lg"
               fullWidth
+              loading={saving}
               onPress={handleRequestNotifications}
             />
             <Button
@@ -342,6 +355,7 @@ export default function OnboardingScreen() {
               variant="outline"
               size="lg"
               fullWidth
+              disabled={saving}
               onPress={() => handleFinish(false)}
             />
           </View>

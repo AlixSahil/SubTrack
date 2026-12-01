@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useAppStore } from '@/store/appStore';
+import { useWorkspaceData } from '@/hooks/useSubTrackData';
 import { computeDashboardSummary } from '@/utils/analytics';
 import { formatReadableDate, getMonthlyEquivalent } from '@/utils/billing';
 import { formatCurrency } from '@/utils/currency';
@@ -30,9 +30,7 @@ const SUGGESTED_PROMPTS = [
 
 export default function AiAssistantScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const subscriptions = useAppStore((s) => s.subscriptions);
-  const budget = useAppStore((s) => s.budget);
+  const { user, subscriptions, budget } = useWorkspaceData();
 
   const currency = user?.preferredCurrency ?? 'INR';
   const summary = useMemo(

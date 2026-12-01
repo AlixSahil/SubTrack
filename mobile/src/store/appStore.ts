@@ -8,6 +8,12 @@ import {
   DEMO_BUDGET,
 } from '@/features/demo/demoData';
 import { prefsStorage, secureStorage } from '@/services/storage';
+import { authApi, usersApi } from '@/services/subtrackApi';
+import {
+  getSupabaseClient,
+  isSupabaseConfigured,
+  signInWithOAuthProvider,
+} from '@/services/supabase';
 import {
   BudgetConfig,
   PaymentHistoryRecord,
@@ -56,13 +62,16 @@ interface AppState {
 
   hydrate: () => Promise<void>;
   setThemeMode: (mode: ThemeMode) => void;
+  setAuthenticatedUser: (user: UserProfile) => void;
   enterDemoMode: () => void;
   loadDemoData: () => void;
   clearDemoData: () => void;
-  signInWithEmail: (email: string) => Promise<void>;
-  signUpWithEmail: (name: string, email: string) => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (name: string, email: string, password: string) => Promise<{ needsVerification: boolean }>;
   signInWithProvider: (provider: 'google' | 'apple') => Promise<void>;
-  verifyPendingEmail: () => void;
+  resendVerificationEmail: () => Promise<void>;
+  verifyPendingEmail: () => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
   completeOnboarding: (payload: {
     name: string;
     preferredCurrency: string;
@@ -70,7 +79,7 @@ interface AppState {
     defaultReminderDays: number[];
     monthlyBudget?: number;
     notificationsEnabled: boolean;
-  }) => void;
+  }) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 
@@ -97,21 +106,6 @@ const DEFAULT_BUDGET: BudgetConfig = {
   warningThresholdPct: 70,
   criticalThresholdPct: 90,
 };
-
-function makeEmptyProfile(name: string, email: string): UserProfile {
-  const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
-  return {
-    id: `local-${Date.now()}`,
-    name,
-    email,
-    preferredCurrency: 'INR',
-    timezone: detectedTz,
-    planTier: 'free',
-    notificationsEnabled: false,
-    defaultReminderDays: [7, 3, 1, 0],
-    onboardingCompleted: false,
-  };
-}
 
 export const useAppStore = create<AppState>((set, get) => ({
   hydrated: false,
@@ -145,6 +139,25 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
+    if (isSupabaseConfigured()) {
+      try {
+        const { data } = await getSupabaseClient().auth.getSession();
+        if (data.session?.access_token) {
+          const profile = await authApi.getMe();
+          set({
+            hydrated: true,
+            themeMode: prefs.themeMode,
+            isAuthenticated: true,
+            isDemoMode: false,
+            user: profile,
+          });
+          return;
+        }
+      } catch {
+        // Session invalid or backend unreachable at boot; keep unauthenticated cleanly
+      }
+    }
+
     set({
       hydrated: true,
       themeMode: prefs.themeMode,
@@ -158,6 +171,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       themeMode: mode,
       isDemoMode,
       onboardingCompleted: user?.onboardingCompleted ?? false,
+    });
+  },
+
+  setAuthenticatedUser: (user) => {
+    set({
+      isAuthenticated: true,
+      isDemoMode: false,
+      pendingVerificationEmail: null,
+      user,
     });
   },
 
@@ -195,79 +217,159 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  signInWithEmail: async (email) => {
-    await secureStorage.saveSessionToken('phase1-dev-session');
-    const cleanName = email.split('@')[0]?.replace(/[._-]/g, ' ') || 'SubTrack User';
-    const capitalized = cleanName.replace(/\b\w/g, (c) => c.toUpperCase());
+  signInWithEmail: async (email, password) => {
+    if (!isSupabaseConfigured()) {
+      throw new Error(
+        'Supabase Auth is not configured in mobile/.env. Use Preview Demo Workspace or add EXPO_PUBLIC_SUPABASE_URL & EXPO_PUBLIC_SUPABASE_ANON_KEY.',
+      );
+    }
+
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(error.message);
+    if (!data.session) throw new Error('No session returned after sign in.');
+
+    const profile = await authApi.getMe();
     set({
       isAuthenticated: true,
       isDemoMode: false,
       pendingVerificationEmail: null,
-      user: {
-        ...makeEmptyProfile(capitalized, email),
-        onboardingCompleted: true,
-      },
-      subscriptions: [],
-      paymentHistory: [],
-      budget: DEFAULT_BUDGET,
+      user: profile,
     });
   },
 
-  signUpWithEmail: async (name, email) => {
-    await secureStorage.saveSessionToken('phase1-pending-verification');
+  signUpWithEmail: async (name, email, password) => {
+    if (!isSupabaseConfigured()) {
+      throw new Error(
+        'Supabase Auth is not configured in mobile/.env. Use Preview Demo Workspace or add EXPO_PUBLIC_SUPABASE_URL & EXPO_PUBLIC_SUPABASE_ANON_KEY.',
+      );
+    }
+
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { full_name: name },
+      },
+    });
+    if (error) throw new Error(error.message);
+
+    if (data.session) {
+      const profile = await authApi.getMe();
+      set({
+        isAuthenticated: true,
+        isDemoMode: false,
+        pendingVerificationEmail: null,
+        user: profile,
+      });
+      return { needsVerification: false };
+    }
+
     set({
       isAuthenticated: false,
       isDemoMode: false,
       pendingVerificationEmail: email,
-      user: makeEmptyProfile(name, email),
-      subscriptions: [],
-      paymentHistory: [],
-      budget: DEFAULT_BUDGET,
     });
+    return { needsVerification: true };
   },
 
   signInWithProvider: async (provider) => {
-    await secureStorage.saveSessionToken(`phase1-${provider}-session`);
-    const label = provider === 'google' ? 'Google User' : 'Apple User';
+    if (!isSupabaseConfigured()) {
+      throw new Error(
+        `Supabase ${provider === 'google' ? 'Google' : 'Apple'} sign-in requires EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in mobile/.env.`,
+      );
+    }
+
+    const session = await signInWithOAuthProvider(provider);
+    if (session?.access_token) {
+      const profile = await authApi.getMe();
+      set({
+        isAuthenticated: true,
+        isDemoMode: false,
+        pendingVerificationEmail: null,
+        user: profile,
+      });
+    }
+  },
+
+  resendVerificationEmail: async () => {
+    const email = get().pendingVerificationEmail;
+    if (!email) throw new Error('No pending email to verify.');
+    if (!isSupabaseConfigured()) {
+      throw new Error('Supabase Auth is not configured.');
+    }
+    const { error } = await getSupabaseClient().auth.resend({
+      type: 'signup',
+      email,
+    });
+    if (error) throw new Error(error.message);
+  },
+
+  verifyPendingEmail: async () => {
+    if (!isSupabaseConfigured()) {
+      throw new Error('Supabase Auth is not configured.');
+    }
+    const { data, error } = await getSupabaseClient().auth.getSession();
+    if (error || !data.session?.access_token) {
+      throw new Error('Please click the verification link in your email before continuing.');
+    }
+    const profile = await authApi.getMe();
     set({
       isAuthenticated: true,
       isDemoMode: false,
       pendingVerificationEmail: null,
-      user: makeEmptyProfile(label, `${provider}.user@subtrack.app`),
-      subscriptions: [],
-      paymentHistory: [],
-      budget: DEFAULT_BUDGET,
+      user: profile,
     });
   },
 
-  verifyPendingEmail: () => {
-    set((state) => ({
-      isAuthenticated: true,
-      pendingVerificationEmail: null,
-      user: state.user ?? makeEmptyProfile('New Member', 'member@subtrack.app'),
-    }));
+  sendPasswordReset: async (email) => {
+    if (!isSupabaseConfigured()) {
+      throw new Error('Supabase Auth is not configured in mobile/.env.');
+    }
+    const { error } = await getSupabaseClient().auth.resetPasswordForEmail(email);
+    if (error) throw new Error(error.message);
   },
 
-  completeOnboarding: (payload) => {
+  completeOnboarding: async (payload) => {
     const { themeMode, isDemoMode } = get();
-    set((state) => ({
-      user: state.user
-        ? {
-            ...state.user,
-            name: payload.name,
-            preferredCurrency: payload.preferredCurrency,
-            timezone: payload.timezone,
-            defaultReminderDays: payload.defaultReminderDays,
-            notificationsEnabled: payload.notificationsEnabled,
-            onboardingCompleted: true,
-          }
-        : null,
-      budget: {
-        ...state.budget,
-        monthlyLimit: payload.monthlyBudget ?? 0,
-        currency: payload.preferredCurrency,
-      },
-    }));
+    if (!isDemoMode && isSupabaseConfigured()) {
+      const updated = await usersApi.updateProfile({
+        name: payload.name,
+        preferredCurrency: payload.preferredCurrency,
+        timezone: payload.timezone,
+        defaultReminderDays: payload.defaultReminderDays,
+        notificationsEnabled: payload.notificationsEnabled,
+        onboardingCompleted: true,
+      });
+      set((state) => ({
+        user: updated,
+        budget: {
+          ...state.budget,
+          monthlyLimit: payload.monthlyBudget ?? 0,
+          currency: payload.preferredCurrency,
+        },
+      }));
+    } else {
+      set((state) => ({
+        user: state.user
+          ? {
+              ...state.user,
+              name: payload.name,
+              preferredCurrency: payload.preferredCurrency,
+              timezone: payload.timezone,
+              defaultReminderDays: payload.defaultReminderDays,
+              notificationsEnabled: payload.notificationsEnabled,
+              onboardingCompleted: true,
+            }
+          : null,
+        budget: {
+          ...state.budget,
+          monthlyLimit: payload.monthlyBudget ?? 0,
+          currency: payload.preferredCurrency,
+        },
+      }));
+    }
     void prefsStorage.save<PersistedPreferences>({
       themeMode,
       isDemoMode,
@@ -276,6 +378,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   signOut: async () => {
+    if (!get().isDemoMode && isSupabaseConfigured()) {
+      await getSupabaseClient().auth.signOut().catch(() => undefined);
+    }
     await secureStorage.clearSessionToken();
     const { themeMode } = get();
     set({
@@ -294,6 +399,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteAccount: async () => {
+    if (!get().isDemoMode && isSupabaseConfigured()) {
+      await usersApi.deleteAccount();
+      await getSupabaseClient().auth.signOut().catch(() => undefined);
+    }
     await secureStorage.clearSessionToken();
     await prefsStorage.clear();
     set({

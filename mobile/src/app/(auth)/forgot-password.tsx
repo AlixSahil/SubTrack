@@ -12,6 +12,8 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useAppStore } from '@/store/appStore';
+import { useToastStore } from '@/store/toastStore';
 
 const forgotSchema = z.object({
   email: z.string().trim().email('Enter a valid email address'),
@@ -21,7 +23,10 @@ type ForgotForm = z.infer<typeof forgotSchema>;
 
 export default function ForgotPasswordScreen() {
   const { colors } = useAppTheme();
+  const sendPasswordReset = useAppStore((s) => s.sendPasswordReset);
+  const showToast = useToastStore((s) => s.showToast);
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const {
     control,
@@ -32,8 +37,20 @@ export default function ForgotPasswordScreen() {
     defaultValues: { email: '' },
   });
 
-  const onSubmit = (data: ForgotForm) => {
-    setSentTo(data.email);
+  const onSubmit = async (data: ForgotForm) => {
+    setSubmitting(true);
+    try {
+      await sendPasswordReset(data.email);
+      setSentTo(data.email);
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Reset request failed',
+        message: err instanceof Error ? err.message : 'Unable to send recovery email.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -86,7 +103,13 @@ export default function ForgotPasswordScreen() {
                 />
               )}
             />
-            <Button label="Send Reset Link" size="lg" fullWidth onPress={handleSubmit(onSubmit)} />
+            <Button
+              label="Send Reset Link"
+              size="lg"
+              fullWidth
+              loading={submitting}
+              onPress={handleSubmit(onSubmit)}
+            />
           </View>
         </Card>
       )}

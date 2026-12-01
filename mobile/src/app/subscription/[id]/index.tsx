@@ -23,9 +23,9 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ServiceAvatar } from '@/components/ui/ServiceAvatar';
 import { CATEGORY_MAP } from '@/constants/catalog';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useAppStore } from '@/store/appStore';
+import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
 import { useToastStore } from '@/store/toastStore';
-import { PaymentStatus } from '@/types/subscription';
+import { PaymentStatus, SubscriptionStatus } from '@/types/subscription';
 import {
   calculateNextRenewalDate,
   formatFrequencyLabel,
@@ -39,12 +39,14 @@ import { formatCurrency, roundMoney } from '@/utils/currency';
 export default function SubscriptionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useAppTheme();
-  const subscription = useAppStore((s) => s.subscriptions.find((item) => item.id === id));
-  const paymentHistory = useAppStore((s) => s.paymentHistory);
-  const setSubscriptionStatus = useAppStore((s) => s.setSubscriptionStatus);
-  const convertTrialToPaid = useAppStore((s) => s.convertTrialToPaid);
-  const deleteSubscription = useAppStore((s) => s.deleteSubscription);
-  const markPayment = useAppStore((s) => s.markPayment);
+  const { subscriptions, paymentHistory } = useWorkspaceData();
+  const subscription = subscriptions.find((item) => item.id === id);
+  const {
+    setSubscriptionStatus,
+    convertTrial,
+    deleteSubscription,
+    markPayment,
+  } = useWorkspaceMutations();
   const showToast = useToastStore((s) => s.showToast);
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -96,27 +98,55 @@ export default function SubscriptionDetailScreen() {
         )
       : subscription.nextPaymentDate;
 
-  const handleMarkPayment = (status: PaymentStatus) => {
-    const result = markPayment(subscription.id, status);
-    if (!result.ok) {
-      showToast({ type: 'warning', title: 'Duplicate prevented', message: result.reason });
-      return;
+  const handleMarkPayment = async (status: PaymentStatus) => {
+    try {
+      await markPayment.mutateAsync({
+        subscriptionId: subscription.id,
+        status,
+      });
+      showToast({
+        type: 'success',
+        title: `Marked as ${status}`,
+        message:
+          status === 'paid' || status === 'skipped'
+            ? 'Renewal date advanced to next billing cycle.'
+            : 'Logged failed renewal attempt.',
+      });
+    } catch (err) {
+      showToast({
+        type: 'warning',
+        title: 'Payment not recorded',
+        message: err instanceof Error ? err.message : 'Unable to record payment.',
+      });
     }
-    showToast({
-      type: 'success',
-      title: `Marked as ${status}`,
-      message:
-        status === 'paid' || status === 'skipped'
-          ? 'Renewal date advanced to next billing cycle.'
-          : 'Logged failed renewal attempt.',
-    });
   };
 
-  const handleDelete = () => {
+  const handleStatusChange = async (status: SubscriptionStatus, title: string, message?: string) => {
+    try {
+      await setSubscriptionStatus.mutateAsync({ id: subscription.id, status });
+      showToast({ type: status === 'active' ? 'success' : 'info', title, message });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Status update failed',
+        message: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
+  };
+
+  const handleDelete = async () => {
     setDeleteConfirmOpen(false);
-    deleteSubscription(subscription.id);
-    showToast({ type: 'info', title: `${subscription.serviceName} deleted` });
-    router.replace('/(tabs)/subscriptions');
+    try {
+      await deleteSubscription.mutateAsync(subscription.id);
+      showToast({ type: 'info', title: `${subscription.serviceName} deleted` });
+      router.replace('/(tabs)/subscriptions');
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Delete failed',
+        message: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
   };
 
   return (
@@ -231,13 +261,22 @@ export default function SubscriptionDetailScreen() {
               <Button
                 label="Confirm Paid Subscription"
                 size="sm"
-                onPress={() => {
-                  convertTrialToPaid(subscription.id);
-                  showToast({
-                    type: 'success',
-                    title: 'Converted to active plan',
-                    message: `${subscription.serviceName} is now tracked as active.`,
-                  });
+                loading={convertTrial.isPending}
+                onPress={async () => {
+                  try {
+                    await convertTrial.mutateAsync(subscription.id);
+                    showToast({
+                      type: 'success',
+                      title: 'Converted to active plan',
+                      message: `${subscription.serviceName} is now tracked as active.`,
+                    });
+                  } catch (err) {
+                    showToast({
+                      type: 'error',
+                      title: 'Conversion failed',
+                      message: err instanceof Error ? err.message : 'Please try again.',
+                    });
+                  }
                 }}
               />
             </View>
@@ -411,10 +450,7 @@ export default function SubscriptionDetailScreen() {
                   variant="secondary"
                   size="sm"
                   leftIcon={<PlayCircle size={15} color={colors.primary} />}
-                  onPress={() => {
-                    setSubscriptionStatus(subscription.id, 'active');
-                    showToast({ type: 'success', title: 'Subscription resumed' });
-                  }}
+                  onPress={() => handleStatusChange('active', 'Subscription resumed')}
                 />
               ) : (
                 <Button
@@ -422,10 +458,7 @@ export default function SubscriptionDetailScreen() {
                   variant="outline"
                   size="sm"
                   leftIcon={<PauseCircle size={15} color={colors.text} />}
-                  onPress={() => {
-                    setSubscriptionStatus(subscription.id, 'paused');
-                    showToast({ type: 'info', title: 'Subscription paused' });
-                  }}
+                  onPress={() => handleStatusChange('paused', 'Subscription paused')}
                 />
               )}
 
@@ -434,14 +467,13 @@ export default function SubscriptionDetailScreen() {
                 variant="outline"
                 size="sm"
                 leftIcon={<XCircle size={15} color={colors.warning} />}
-                onPress={() => {
-                  setSubscriptionStatus(subscription.id, 'cancelled');
-                  showToast({
-                    type: 'info',
-                    title: 'Marked as cancelled',
-                    message: 'Remember to cancel on the merchant site if needed.',
-                  });
-                }}
+                onPress={() =>
+                  handleStatusChange(
+                    'cancelled',
+                    'Marked as cancelled',
+                    'Remember to cancel on the merchant site if needed.',
+                  )
+                }
               />
 
               <Button
@@ -449,10 +481,7 @@ export default function SubscriptionDetailScreen() {
                 variant="outline"
                 size="sm"
                 leftIcon={<Archive size={15} color={colors.textSecondary} />}
-                onPress={() => {
-                  setSubscriptionStatus(subscription.id, 'archived');
-                  showToast({ type: 'info', title: 'Subscription archived' });
-                }}
+                onPress={() => handleStatusChange('archived', 'Subscription archived')}
               />
 
               <Button

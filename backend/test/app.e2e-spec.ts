@@ -8,6 +8,7 @@ import { AppModule } from '../src/app.module';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import {
   BillingFrequency,
+  PaymentStatus,
   PlanTier,
   Prisma,
   SubscriptionStatus,
@@ -41,6 +42,7 @@ describe('SubTrack Backend API (Integration)', () => {
     user: Record<string, ReturnType<typeof vi.fn>>;
     category: Record<string, ReturnType<typeof vi.fn>>;
     subscription: Record<string, ReturnType<typeof vi.fn>>;
+    paymentHistory: Record<string, ReturnType<typeof vi.fn>>;
     reminder: Record<string, ReturnType<typeof vi.fn>>;
   }
 
@@ -81,6 +83,14 @@ describe('SubTrack Backend API (Integration)', () => {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn(),
       update: vi.fn(),
+      delete: vi.fn(),
+    },
+    paymentHistory: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      findFirst: vi.fn().mockResolvedValue(null),
+      findMany: vi.fn().mockResolvedValue([]),
+      count: vi.fn().mockResolvedValue(0),
+      create: vi.fn(),
       delete: vi.fn(),
     },
     reminder: {
@@ -311,6 +321,70 @@ describe('SubTrack Backend API (Integration)', () => {
     const swaggerRes = await request(app.getHttpServer()).get('/api/docs-json').expect(200);
     expect(swaggerRes.body.info.title).toBe('SubTrack API');
     expect(swaggerRes.body.paths['/api/v1/subscriptions']).toBeDefined();
+    expect(swaggerRes.body.paths['/api/v1/billing/upcoming']).toBeDefined();
     expect(swaggerRes.body.components.securitySchemes['supabase-jwt']).toBeDefined();
+  });
+
+  it('handles billing upcoming, mark-paid with cycle advance, and duplicate conflict', async () => {
+    const token = signUserToken();
+    const subId = '55555555-5555-4555-8555-555555555555';
+
+    mockPrisma.subscription.findMany.mockResolvedValueOnce([]);
+    const upcomingRes = await request(app.getHttpServer())
+      .get('/api/v1/billing/upcoming')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(upcomingRes.body.count).toBe(0);
+
+    mockPrisma.subscription.findFirst.mockResolvedValueOnce({
+      id: subId,
+      userId: mockUser.id,
+      amount: new Prisma.Decimal('649.00'),
+      currency: 'INR',
+      billingFrequency: BillingFrequency.MONTHLY,
+      customIntervalEvery: null,
+      customIntervalUnit: null,
+      nextPaymentDate: new Date(Date.UTC(2026, 11, 3)),
+    });
+    mockPrisma.paymentHistory.findUnique.mockResolvedValueOnce(null);
+    mockPrisma.paymentHistory.create.mockResolvedValueOnce({
+      id: '66666666-6666-4666-8666-666666666666',
+      subscriptionId: subId,
+      amount: new Prisma.Decimal('649.00'),
+      currency: 'INR',
+      paidDate: new Date(Date.UTC(2026, 11, 3)),
+      status: PaymentStatus.PAID,
+      notes: 'Paid via UPI',
+      createdAt: new Date(),
+    });
+    mockPrisma.subscription.update.mockResolvedValueOnce({ id: subId });
+
+    const payRes = await request(app.getHttpServer())
+      .post(`/api/v1/billing/${subId}/mark-paid`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: PaymentStatus.PAID, notes: 'Paid via UPI' })
+      .expect(201);
+
+    expect(payRes.body.nextPaymentDate).toBe('2027-01-03');
+    expect(payRes.body.payment.status).toBe(PaymentStatus.PAID);
+
+    // Duplicate record should return 409 Conflict
+    mockPrisma.subscription.findFirst.mockResolvedValueOnce({
+      id: subId,
+      userId: mockUser.id,
+      amount: new Prisma.Decimal('649.00'),
+      currency: 'INR',
+      billingFrequency: BillingFrequency.MONTHLY,
+      nextPaymentDate: new Date(Date.UTC(2026, 11, 3)),
+    });
+    mockPrisma.paymentHistory.findUnique.mockResolvedValueOnce({
+      id: '66666666-6666-4666-8666-666666666666',
+    });
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/billing/${subId}/mark-paid`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: PaymentStatus.PAID, paidDate: '2026-12-03' })
+      .expect(409);
   });
 });

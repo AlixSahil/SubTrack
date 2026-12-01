@@ -9,10 +9,12 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
+import { QueryStateBanner } from '@/components/ui/QueryStateBanner';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { DashboardSkeleton } from '@/components/ui/Skeleton';
 import { CATEGORIES } from '@/constants/catalog';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useAppStore } from '@/store/appStore';
+import { useWorkspaceData } from '@/hooks/useSubTrackData';
 import { CategoryId, SubscriptionStatus } from '@/types/subscription';
 import { getMonthlyEquivalent } from '@/utils/billing';
 import { formatCurrency, roundMoney } from '@/utils/currency';
@@ -22,8 +24,8 @@ type SortOption = 'renewal' | 'amount' | 'name';
 
 export default function SubscriptionsScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const subscriptions = useAppStore((s) => s.subscriptions);
+  const { user, subscriptions, isLoading, isError, errorMessage, isUnauthorized, refetch } =
+    useWorkspaceData();
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -244,7 +246,19 @@ export default function SubscriptionsScreen() {
         </View>
 
         {/* Subscription List */}
-        {filtered.length === 0 ? (
+        {isError && errorMessage ? (
+          <QueryStateBanner
+            message={errorMessage}
+            isUnauthorized={isUnauthorized}
+            onRetry={() => {
+              void refetch();
+            }}
+          />
+        ) : null}
+
+        {isLoading ? (
+          <DashboardSkeleton />
+        ) : filtered.length === 0 ? (
           <EmptyState
             icon={<Layers size={26} color={colors.primary} />}
             title={subscriptions.length === 0 ? 'No subscriptions added' : 'No matching subscriptions'}

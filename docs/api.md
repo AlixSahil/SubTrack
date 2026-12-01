@@ -32,10 +32,16 @@ All protected routes require an `Authorization: Bearer <supabase_access_token>` 
 - `POST /api/v1/subscriptions/:id/convert-trial` — Explicitly converts a free trial to `ACTIVE` and advances `nextPaymentDate`.
 - `DELETE /api/v1/subscriptions/:id` — Deletes owned subscription.
 
+### Billing & Payment History (Phase 3)
+- `GET /api/v1/billing/upcoming` — Lists upcoming active renewals and ending trials within `days` (default 30) in the user's timezone.
+- `GET /api/v1/billing/history` — Paginated recorded payment history (`subscriptionId`, `status` filters).
+- `POST /api/v1/billing/:id/mark-paid` — Manually marks a renewal as `PAID`, `SKIPPED`, or `FAILED`, prevents duplicates (`409 Conflict`), and advances `nextPaymentDate` when `PAID` or `SKIPPED`.
+- `GET /api/v1/payment-history` — Direct paginated access to payment history.
+- `DELETE /api/v1/payment-history/:id` — Removes an owned payment history entry.
+
 ---
 
-## Upcoming Endpoints (Phases 3–5)
-- `GET /api/v1/billing/upcoming`, `GET /api/v1/billing/history`, `POST /api/v1/billing/:id/mark-paid`
+## Upcoming Endpoints (Phases 4–5)
 - `GET /api/v1/calendar`
 - `GET /api/v1/analytics/overview`, `GET /api/v1/analytics/categories`, `GET /api/v1/analytics/trends`
 - `GET|POST|PATCH /api/v1/budget`

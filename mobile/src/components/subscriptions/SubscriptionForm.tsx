@@ -14,9 +14,9 @@ import {
   CATEGORIES,
   CURRENCY_OPTIONS,
   REMINDER_DAY_OPTIONS,
-  SERVICE_CATALOG,
 } from '@/constants/catalog';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useCatalogServices } from '@/hooks/useSubTrackData';
 import { CreateSubscriptionInput } from '@/store/appStore';
 import {
   BillingFrequency,
@@ -82,7 +82,8 @@ interface SubscriptionFormProps {
   defaultReminderDays?: number[];
   activeCount?: number;
   planTier?: 'free' | 'premium';
-  onSubmit: (payload: CreateSubscriptionInput) => void;
+  submitting?: boolean;
+  onSubmit: (payload: CreateSubscriptionInput) => void | Promise<void>;
 }
 
 const FREQUENCIES: { key: BillingFrequency; label: string }[] = [
@@ -103,9 +104,11 @@ export function SubscriptionForm({
   defaultReminderDays = [7, 3, 1, 0],
   activeCount = 0,
   planTier = 'free',
+  submitting = false,
   onSubmit,
 }: SubscriptionFormProps) {
   const { colors } = useAppTheme();
+  const catalogServices = useCatalogServices();
   const today = toDateOnlyString(new Date());
 
   const [catalogSearch, setCatalogSearch] = useState('');
@@ -153,9 +156,9 @@ export function SubscriptionForm({
 
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
-    if (!q) return SERVICE_CATALOG;
-    return SERVICE_CATALOG.filter((item) => item.name.toLowerCase().includes(q));
-  }, [catalogSearch]);
+    if (!q) return catalogServices;
+    return catalogServices.filter((item) => item.name.toLowerCase().includes(q));
+  }, [catalogSearch, catalogServices]);
 
   const handleSelectCatalog = (service: CatalogService) => {
     setSelectedCatalogId(service.id);
@@ -636,6 +639,7 @@ export function SubscriptionForm({
         label={mode === 'create' ? 'Save Subscription' : 'Save Changes'}
         size="lg"
         fullWidth
+        loading={submitting}
         disabled={atFreeLimit && !isTrial}
         onPress={handleSubmit(submitForm)}
       />

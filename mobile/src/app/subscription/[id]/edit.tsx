@@ -7,14 +7,16 @@ import { AppHeader } from '@/components/ui/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { CreateSubscriptionInput, useAppStore } from '@/store/appStore';
+import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
+import { CreateSubscriptionInput } from '@/store/appStore';
 import { useToastStore } from '@/store/toastStore';
 
 export default function EditSubscriptionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useAppTheme();
-  const subscription = useAppStore((s) => s.subscriptions.find((item) => item.id === id));
-  const updateSubscription = useAppStore((s) => s.updateSubscription);
+  const { subscriptions } = useWorkspaceData();
+  const subscription = subscriptions.find((item) => item.id === id);
+  const { updateSubscription } = useWorkspaceMutations();
   const showToast = useToastStore((s) => s.showToast);
 
   if (!subscription) {
@@ -31,14 +33,22 @@ export default function EditSubscriptionScreen() {
     );
   }
 
-  const handleUpdate = (payload: CreateSubscriptionInput) => {
-    updateSubscription(subscription.id, payload);
-    showToast({
-      type: 'success',
-      title: 'Changes saved',
-      message: `${payload.serviceName} updated.`,
-    });
-    router.back();
+  const handleUpdate = async (payload: CreateSubscriptionInput) => {
+    try {
+      await updateSubscription.mutateAsync({ id: subscription.id, patch: payload });
+      showToast({
+        type: 'success',
+        title: 'Changes saved',
+        message: `${payload.serviceName} updated.`,
+      });
+      router.back();
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Update failed',
+        message: err instanceof Error ? err.message : 'Please try again.',
+      });
+    }
   };
 
   return (
@@ -51,6 +61,7 @@ export default function EditSubscriptionScreen() {
       <SubscriptionForm
         mode="edit"
         initialValue={subscription}
+        submitting={updateSubscription.isPending}
         onSubmit={handleUpdate}
       />
     </ScreenContainer>

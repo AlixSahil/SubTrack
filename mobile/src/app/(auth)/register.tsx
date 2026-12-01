@@ -52,13 +52,23 @@ export default function RegisterScreen() {
   const onSubmit = async (data: RegisterForm) => {
     setSubmitting(true);
     try {
-      await signUpWithEmail(data.name, data.email);
+      const result = await signUpWithEmail(data.name, data.email, data.password);
+      if (result.needsVerification) {
+        showToast({
+          type: 'success',
+          title: 'Verification required',
+          message: `Confirmation sent to ${data.email}`,
+        });
+        router.replace('/(auth)/verify-email');
+      } else {
+        router.replace('/onboarding');
+      }
+    } catch (err) {
       showToast({
-        type: 'success',
-        title: 'Verification required',
-        message: `Confirmation sent to ${data.email}`,
+        type: 'error',
+        title: 'Registration failed',
+        message: err instanceof Error ? err.message : 'Unable to create account.',
       });
-      router.replace('/(auth)/verify-email');
     } finally {
       setSubmitting(false);
     }
@@ -68,7 +78,13 @@ export default function RegisterScreen() {
     setSubmitting(true);
     try {
       await signInWithProvider(provider);
-      router.replace('/onboarding');
+      router.replace('/');
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'OAuth sign-up unavailable',
+        message: err instanceof Error ? err.message : 'Unable to complete sign-up.',
+      });
     } finally {
       setSubmitting(false);
     }

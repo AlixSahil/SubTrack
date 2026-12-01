@@ -9,13 +9,13 @@ import { Card } from '@/components/ui/Card';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { REMINDER_DAY_OPTIONS } from '@/constants/catalog';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useAppStore } from '@/store/appStore';
+import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
 import { useToastStore } from '@/store/toastStore';
 
 export default function NotificationsSettingsScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const updateProfile = useAppStore((s) => s.updateProfile);
+  const { user } = useWorkspaceData();
+  const { updateProfile } = useWorkspaceMutations();
   const showToast = useToastStore((s) => s.showToast);
 
   const enabled = user?.notificationsEnabled ?? false;
@@ -37,11 +37,19 @@ export default function NotificationsSettingsScreen() {
         // Continue state update on platforms without native prompt
       }
     }
-    updateProfile({ notificationsEnabled: next });
-    showToast({
-      type: 'success',
-      title: next ? 'Renewal reminders enabled' : 'Renewal reminders paused',
-    });
+    try {
+      await updateProfile.mutateAsync({ notificationsEnabled: next });
+      showToast({
+        type: 'success',
+        title: next ? 'Renewal reminders enabled' : 'Renewal reminders paused',
+      });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Update failed',
+        message: err instanceof Error ? err.message : 'Unable to save notification setting.',
+      });
+    }
   };
 
   const toggleDay = (day: number) => {
@@ -49,7 +57,7 @@ export default function NotificationsSettingsScreen() {
     const next = exists
       ? selectedDays.filter((d) => d !== day)
       : [...selectedDays, day].sort((a, b) => b - a);
-    updateProfile({ defaultReminderDays: next });
+    void updateProfile.mutateAsync({ defaultReminderDays: next });
   };
 
   return (

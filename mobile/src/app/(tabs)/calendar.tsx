@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { CATEGORY_MAP } from '@/constants/catalog';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useAppStore } from '@/store/appStore';
+import { useWorkspaceData } from '@/hooks/useSubTrackData';
 import { Subscription } from '@/types/subscription';
 import {
   formatReadableDate,
@@ -22,8 +22,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export default function CalendarScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const subscriptions = useAppStore((s) => s.subscriptions);
+  const { user, subscriptions } = useWorkspaceData();
 
   const now = new Date();
   const [cursorYear, setCursorYear] = useState(now.getFullYear());

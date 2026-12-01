@@ -14,11 +14,13 @@ import { useToastStore } from '@/store/toastStore';
 export default function VerifyEmailScreen() {
   const { colors } = useAppTheme();
   const pendingEmail = useAppStore((s) => s.pendingVerificationEmail);
+  const resendVerificationEmail = useAppStore((s) => s.resendVerificationEmail);
   const verifyPendingEmail = useAppStore((s) => s.verifyPendingEmail);
   const signOut = useAppStore((s) => s.signOut);
   const showToast = useToastStore((s) => s.showToast);
 
   const [cooldown, setCooldown] = useState(30);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -26,19 +28,43 @@ export default function VerifyEmailScreen() {
     return () => clearTimeout(timer);
   }, [cooldown]);
 
-  const handleResend = () => {
-    setCooldown(30);
-    showToast({
-      type: 'info',
-      title: 'Verification email sent',
-      message: `Check ${pendingEmail ?? 'your inbox'} (and spam folder).`,
-    });
+  const handleResend = async () => {
+    try {
+      await resendVerificationEmail();
+      setCooldown(30);
+      showToast({
+        type: 'info',
+        title: 'Verification email sent',
+        message: `Check ${pendingEmail ?? 'your inbox'} (and spam folder).`,
+      });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Resend failed',
+        message: err instanceof Error ? err.message : 'Unable to resend verification link.',
+      });
+    }
   };
 
-  const handleVerifiedContinue = () => {
-    verifyPendingEmail();
-    showToast({ type: 'success', title: 'Email verified', message: 'Let’s finish your quick setup.' });
-    router.replace('/onboarding');
+  const handleVerifiedContinue = async () => {
+    setChecking(true);
+    try {
+      await verifyPendingEmail();
+      showToast({
+        type: 'success',
+        title: 'Email verified',
+        message: 'Let’s finish your quick setup.',
+      });
+      router.replace('/onboarding');
+    } catch (err) {
+      showToast({
+        type: 'warning',
+        title: 'Verification pending',
+        message: err instanceof Error ? err.message : 'Confirm your email link first.',
+      });
+    } finally {
+      setChecking(false);
+    }
   };
 
   const handleUseDifferentEmail = async () => {
@@ -87,6 +113,7 @@ export default function VerifyEmailScreen() {
               label="I've verified my email"
               size="lg"
               fullWidth
+              loading={checking}
               onPress={handleVerifiedContinue}
             />
             <Button

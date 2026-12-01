@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link, router } from 'expo-router';
-import { Lock, Mail } from 'lucide-react-native';
+import { AlertTriangle, Lock, Mail } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Platform, Pressable, Text, View } from 'react-native';
@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { isSupabaseConfigured } from '@/services/supabase';
 import { useAppStore } from '@/store/appStore';
 import { useToastStore } from '@/store/toastStore';
 
@@ -29,6 +30,8 @@ export default function LoginScreen() {
   const showToast = useToastStore((s) => s.showToast);
   const [submitting, setSubmitting] = useState(false);
 
+  const supabaseReady = isSupabaseConfigured();
+
   const {
     control,
     handleSubmit,
@@ -41,11 +44,15 @@ export default function LoginScreen() {
   const onSubmit = async (data: LoginForm) => {
     setSubmitting(true);
     try {
-      await signInWithEmail(data.email);
+      await signInWithEmail(data.email, data.password);
       showToast({ type: 'success', title: 'Signed in', message: `Welcome back, ${data.email}` });
-      router.replace('/(tabs)');
-    } catch {
-      showToast({ type: 'error', title: 'Sign in failed', message: 'Check your credentials and retry.' });
+      router.replace('/');
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Sign in failed',
+        message: err instanceof Error ? err.message : 'Check your credentials and retry.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -56,11 +63,16 @@ export default function LoginScreen() {
     try {
       await signInWithProvider(provider);
       showToast({
-        type: 'info',
-        title: `${provider === 'google' ? 'Google' : 'Apple'} sign-in ready`,
-        message: 'Supabase OAuth connects in Phase 2/3. Continuing to onboarding.',
+        type: 'success',
+        title: `Signed in with ${provider === 'google' ? 'Google' : 'Apple'}`,
       });
-      router.replace('/onboarding');
+      router.replace('/');
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'OAuth sign-in unavailable',
+        message: err instanceof Error ? err.message : 'Unable to complete sign-in.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -71,6 +83,19 @@ export default function LoginScreen() {
       <AppHeader title="Welcome back" subtitle="Sign in to sync your subscriptions" showBack />
 
       <View style={{ gap: 18, paddingTop: 6 }}>
+        {!supabaseReady ? (
+          <Card padding={14} style={{ backgroundColor: colors.warningSoft, borderColor: `${colors.warning}50` }}>
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+              <AlertTriangle size={18} color={colors.warning} style={{ marginTop: 2 }} />
+              <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: colors.text }}>
+                Supabase Auth env vars are not configured in mobile/.env yet. Add
+                EXPO_PUBLIC_SUPABASE_URL & EXPO_PUBLIC_SUPABASE_ANON_KEY to sign in against your
+                backend, or preview offline in Demo Mode from the Welcome screen.
+              </Text>
+            </View>
+          </Card>
+        ) : null}
+
         <Card padding={18}>
           <View style={{ gap: 14 }}>
             <Controller
@@ -130,7 +155,9 @@ export default function LoginScreen() {
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
-          <Text style={{ fontSize: 12, color: colors.textMuted, fontWeight: '600' }}>OR CONTINUE WITH</Text>
+          <Text style={{ fontSize: 12, color: colors.textMuted, fontWeight: '600' }}>
+            OR CONTINUE WITH
+          </Text>
           <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
         </View>
 

@@ -11,7 +11,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ServiceAvatar } from '@/components/ui/ServiceAvatar';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useAppStore } from '@/store/appStore';
+import { useWorkspaceData } from '@/hooks/useSubTrackData';
 import {
   computeDashboardSummary,
   computeMonthlyTrend,
@@ -24,10 +24,7 @@ type TimeRange = 'month' | 'quarter' | 'year';
 
 export default function InsightsScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const subscriptions = useAppStore((s) => s.subscriptions);
-  const paymentHistory = useAppStore((s) => s.paymentHistory);
-  const budget = useAppStore((s) => s.budget);
+  const { user, subscriptions, paymentHistory, budget } = useWorkspaceData();
 
   const [range, setRange] = useState<TimeRange>('month');
   const currency = user?.preferredCurrency ?? 'INR';

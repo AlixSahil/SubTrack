@@ -20,19 +20,29 @@ import { SubscriptionCard } from '@/components/subscriptions/SubscriptionCard';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { QueryStateBanner } from '@/components/ui/QueryStateBanner';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { DashboardSkeleton } from '@/components/ui/Skeleton';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useWorkspaceData } from '@/hooks/useSubTrackData';
 import { useAppStore } from '@/store/appStore';
 import { computeDashboardSummary, computeMonthlyTrend } from '@/utils/analytics';
 import { formatCurrency } from '@/utils/currency';
 
 export default function HomeDashboardScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const isDemoMode = useAppStore((s) => s.isDemoMode);
-  const subscriptions = useAppStore((s) => s.subscriptions);
-  const paymentHistory = useAppStore((s) => s.paymentHistory);
-  const budget = useAppStore((s) => s.budget);
+  const {
+    user,
+    isDemoMode,
+    subscriptions,
+    paymentHistory,
+    budget,
+    isLoading,
+    isError,
+    errorMessage,
+    isUnauthorized,
+    refetch,
+  } = useWorkspaceData();
   const loadDemoData = useAppStore((s) => s.loadDemoData);
 
   const currency = user?.preferredCurrency ?? 'INR';
@@ -283,15 +293,27 @@ export default function HomeDashboardScreen() {
           ))}
         </View>
 
-        {subscriptions.length === 0 ? (
+        {isError && errorMessage ? (
+          <QueryStateBanner
+            message={errorMessage}
+            isUnauthorized={isUnauthorized}
+            onRetry={() => {
+              void refetch();
+            }}
+          />
+        ) : null}
+
+        {isLoading ? (
+          <DashboardSkeleton />
+        ) : subscriptions.length === 0 ? (
           <EmptyState
             icon={<CreditCard size={26} color={colors.primary} />}
             title="No subscriptions yet"
             description="Add your recurring apps, cloud storage, gym, or free trials to start monitoring renewals and monthly spend."
             actionLabel="Add Subscription"
             onAction={() => router.push('/subscription/new')}
-            secondaryLabel={__DEV__ ? 'Load Demo Data' : undefined}
-            onSecondaryAction={__DEV__ ? loadDemoData : undefined}
+            secondaryLabel={__DEV__ && isDemoMode ? 'Load Demo Data' : undefined}
+            onSecondaryAction={__DEV__ && isDemoMode ? loadDemoData : undefined}
           />
         ) : (
           <>

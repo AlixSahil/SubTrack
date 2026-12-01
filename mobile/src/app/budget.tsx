@@ -13,6 +13,7 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useWorkspaceData } from '@/hooks/useSubTrackData';
 import { useAppStore } from '@/store/appStore';
 import { useToastStore } from '@/store/toastStore';
 import { computeDashboardSummary } from '@/utils/analytics';
@@ -51,9 +52,7 @@ type BudgetForm = z.infer<typeof budgetSchema>;
 
 export default function BudgetScreen() {
   const { colors } = useAppTheme();
-  const user = useAppStore((s) => s.user);
-  const subscriptions = useAppStore((s) => s.subscriptions);
-  const budget = useAppStore((s) => s.budget);
+  const { user, subscriptions, budget } = useWorkspaceData();
   const updateBudget = useAppStore((s) => s.updateBudget);
   const showToast = useToastStore((s) => s.showToast);
 
