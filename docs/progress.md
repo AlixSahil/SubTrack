@@ -1,6 +1,6 @@
 # SubTrack — Engineering Progress Log
 
-**Current Phase:** Phase 5 Complete — Ready for Phase 6 (Production Readiness)  
+**Current Phase:** Phase 6 Complete — Ready for Store Build & VPS Deployment  
 **Last Updated:** 2026-12-02
 
 ---
@@ -53,9 +53,15 @@
   - Extended `apiClient.ts` (`responseType: 'text'`) and `subtrackApi.ts` / `useSubTrackData.ts` (`budgetApi`, `analyticsApi`, `exportApi`, `aiApi`, `useAnalyticsOverview`, `useAnalyticsTrends`, `updateBudget`, `sendAiMessage`).
   - Wired `insights.tsx`, `budget.tsx`, `ai-assistant.tsx`, CSV sharing/download in [csvExport.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/mobile/src/utils/csvExport.ts) + `settings.tsx`, and Plan & Entitlements summary modal (`Free 10 active limit` / RevenueCat-ready release note).
 - **Phase 5 Testing:** Added backend unit tests ([budget.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/budget/budget.service.spec.ts), [analytics.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/analytics/analytics.service.spec.ts), [export.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/export/export.service.spec.ts), [ai.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/ai/ai.service.spec.ts)), Phase 5 e2e tests in `app.e2e-spec.ts`, and mobile CSV/screen tests.
+- Pushed Phase 5 commit `852d049` to `origin/main`.
+
+### Phase 6 — Production Readiness & Release Packaging
+- **Runtime & Container Hardening:** Hardened [main.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/main.ts) (`trust proxy = 1`, `x-powered-by` disabled, `enableShutdownHooks`, Swagger gated behind `ENABLE_SWAGGER=true` in production), [env.validation.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/config/env.validation.ts) (`env.validation.spec.ts`), and [health.controller.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/health/health.controller.ts). Fixed `runner` build scripts (`--ignore-scripts` avoiding dev-only `prisma` postinstall failure) and added Node `HEALTHCHECK` in [Dockerfile.backend](file:///c:/Users/mmpli/Documents/Subscription%20Management/infrastructure/docker/Dockerfile.backend).
+- **Production Infrastructure & CI:** Created [docker-compose.prod.yml](file:///c:/Users/mmpli/Documents/Subscription%20Management/infrastructure/docker/docker-compose.prod.yml) (internal bridge network, authenticated Redis, one-off `migrate` service, loopback-bound API), upgraded [subtrack.conf](file:///c:/Users/mmpli/Documents/Subscription%20Management/infrastructure/nginx/subtrack.conf) with TLS/HSTS/rate limiting, and added GitHub Actions workflow [ci.yml](file:///c:/Users/mmpli/Documents/Subscription%20Management/.github/workflows/ci.yml).
+- **Mobile Release Configuration & Documentation:** Configured [eas.json](file:///c:/Users/mmpli/Documents/Subscription%20Management/mobile/eas.json) (`development`, `preview`, `production`, `submit`) and store build metadata in [app.json](file:///c:/Users/mmpli/Documents/Subscription%20Management/mobile/app.json), plus authored [app-store-release.md](file:///c:/Users/mmpli/Documents/Subscription%20Management/docs/app-store-release.md), [deployment.md](file:///c:/Users/mmpli/Documents/Subscription%20Management/docs/deployment.md), and [security-qa-checklist.md](file:///c:/Users/mmpli/Documents/Subscription%20Management/docs/security-qa-checklist.md).
 
 ## Pending Tasks
-- **Phase 6 — Production readiness:** Full QA, security review, Nginx & production Docker hardening, EAS Build configuration (`eas.json`), and `docs/app-store-release.md`.
+- Live infrastructure sign-off (provisioning VPS + Supabase + Gemini keys + running EAS cloud builds on Apple/Google developer accounts).
 
 ## Key Architectural Decisions
 1. **Chunked `expo-secure-store` Supabase Storage Adapter:** Splits Supabase session JSON across `<1800`-byte SecureStore keys on iOS/Android (avoiding the 2048-byte native entry cap without storing unencrypted tokens in AsyncStorage) with `localStorage` fallback on Web.

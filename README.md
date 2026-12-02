@@ -76,4 +76,7 @@ npm test
 - [Architecture](docs/architecture.md)
 - [Database Architecture](docs/database.md)
 - [REST API Specification](docs/api.md)
+- [Production Deployment Runbook](docs/deployment.md)
+- [App Store & Play Store Release Guide](docs/app-store-release.md)
+- [Security Audit & QA Checklist](docs/security-qa-checklist.md)
 - [Progress Tracker](docs/progress.md)

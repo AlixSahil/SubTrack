@@ -22,6 +22,7 @@ export class HealthController {
     return {
       status: database === 'up' ? 'ok' : 'degraded',
       database,
+      uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
     };
   }

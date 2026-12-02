@@ -3,13 +3,18 @@
     "name": "SubTrack",
     "slug": "subtrack",
     "version": "1.0.0",
+    "description": "Track recurring subscriptions, upcoming renewals, free trials, budgets, and timely reminders.",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "subtrack",
     "userInterfaceStyle": "automatic",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.subtrack.app",
+      "buildNumber": "1",
       "icon": "./assets/expo.icon",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
@@ -17,6 +22,7 @@
     },
     "android": {
       "package": "com.subtrack.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#4F46E5",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
