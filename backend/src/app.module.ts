@@ -4,11 +4,15 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
+import { AiModule } from './ai/ai.module';
+import { AnalyticsModule } from './analytics/analytics.module';
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
+import { BudgetModule } from './budget/budget.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { CategoriesModule } from './categories/categories.module';
 import { validateEnv } from './config/env.validation';
+import { ExportModule } from './export/export.module';
 import { HealthModule } from './health/health.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PaymentHistoryModule } from './payment-history/payment-history.module';
@@ -59,6 +63,10 @@ const isTestEnv = process.env.NODE_ENV === 'test';
     SubscriptionsModule,
     PaymentHistoryModule,
     BillingModule,
+    BudgetModule,
+    AnalyticsModule,
+    ExportModule,
+    AiModule,
     CalendarModule,
     NotificationsModule,
     RemindersModule,

@@ -457,3 +457,144 @@ export const calendarApi = {
     });
   },
 };
+
+export interface BudgetStatusResponse {
+  monthlyLimit: number;
+  currency: string;
+  warningThresholdPct: number;
+  criticalThresholdPct: number;
+  monthlySpending: number;
+  utilizationPct: number;
+  remaining: number;
+  status: 'healthy' | 'warning' | 'critical' | 'exceeded';
+}
+
+export interface AnalyticsOverviewResponse {
+  range: 'month' | 'quarter' | 'year';
+  currency: string;
+  monthlySpending: number;
+  annualProjection: number;
+  periodEstimate: number;
+  activeCount: number;
+  trialCount: number;
+  pausedCount: number;
+  cancelledCount: number;
+  recordedPaidTotal: number;
+  confirmedPaymentsCount: number;
+  budget: BudgetStatusResponse;
+  categoryBreakdown: {
+    categoryId: string;
+    slug: string;
+    name: string;
+    color: string;
+    monthlyTotal: number;
+    annualTotal: number;
+    percentage: number;
+    count: number;
+  }[];
+  topSubscriptions: {
+    id: string;
+    serviceName: string;
+    catalogId?: string | null;
+    brandColor?: string | null;
+    category: {
+      id: string;
+      slug: string;
+      name: string;
+      color: string;
+    };
+    amount: number;
+    monthlyEquivalent: number;
+    currency: string;
+    billingFrequency: string;
+    nextPaymentDate: string;
+  }[];
+  trials: {
+    id: string;
+    serviceName: string;
+    amount: number;
+    currency: string;
+    trialEndDate: string;
+    daysRemaining: number;
+  }[];
+  insights: string[];
+}
+
+export interface AnalyticsTrendsResponse {
+  currency: string;
+  months: number;
+  baselineMonthlySpending: number;
+  points: {
+    label: string;
+    monthKey: string;
+    amount: number;
+    recordedAmount: number;
+    isProjected: boolean;
+  }[];
+}
+
+export interface AiChatResponse {
+  reply: string;
+  mode: 'gemini' | 'grounded_fallback';
+  model: string;
+  toolsUsed: string[];
+  disclaimer: string;
+}
+
+export const budgetApi = {
+  async get(): Promise<BudgetStatusResponse> {
+    return apiRequest<BudgetStatusResponse>('/budget');
+  },
+
+  async save(payload: {
+    monthlyLimit: number;
+    currency?: string;
+    warningThresholdPct?: number;
+    criticalThresholdPct?: number;
+  }): Promise<BudgetStatusResponse> {
+    return apiRequest<BudgetStatusResponse>('/budget', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+};
+
+export const analyticsApi = {
+  async getOverview(range: 'month' | 'quarter' | 'year' = 'month'): Promise<AnalyticsOverviewResponse> {
+    return apiRequest<AnalyticsOverviewResponse>('/analytics/overview', {
+      query: { range },
+    });
+  },
+
+  async getTrends(months = 6): Promise<AnalyticsTrendsResponse> {
+    return apiRequest<AnalyticsTrendsResponse>('/analytics/trends', {
+      query: { months },
+    });
+  },
+};
+
+export const exportApi = {
+  async exportSubscriptionsCsv(): Promise<string> {
+    return apiRequest<string>('/export/subscriptions', { responseType: 'text' });
+  },
+
+  async exportPaymentsCsv(): Promise<string> {
+    return apiRequest<string>('/export/payments', { responseType: 'text' });
+  },
+};
+
+export const aiApi = {
+  async getStatus(): Promise<{ geminiConfigured: boolean; model: string; scope: string }> {
+    return apiRequest<{ geminiConfigured: boolean; model: string; scope: string }>('/ai/status');
+  },
+
+  async chat(
+    message: string,
+    history?: { role: 'user' | 'assistant'; text: string }[],
+  ): Promise<AiChatResponse> {
+    return apiRequest<AiChatResponse>('/ai/chat', {
+      method: 'POST',
+      body: { message, history },
+    });
+  },
+};

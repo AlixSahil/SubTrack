@@ -30,6 +30,7 @@ interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   requiresAuth?: boolean;
   retryOn401?: boolean;
+  responseType?: 'json' | 'text';
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -39,6 +40,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     query,
     requiresAuth = true,
     retryOn401 = true,
+    responseType = 'json',
   } = options;
 
   const baseUrl = getApiBaseUrl();
@@ -52,7 +54,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   const headers: Record<string, string> = {
-    Accept: 'application/json',
+    Accept: responseType === 'text' ? 'text/csv, text/plain, */*' : 'application/json',
   };
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -91,6 +93,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw new ApiError('Your session expired. Please sign in again.', 401, {
       isUnauthorized: true,
     });
+  }
+
+  if (responseType === 'text' && response.ok) {
+    return (await response.text()) as T;
   }
 
   let parsed: unknown = null;

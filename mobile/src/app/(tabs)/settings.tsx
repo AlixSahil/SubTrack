@@ -29,16 +29,21 @@ import { CURRENCY_OPTIONS } from '@/constants/catalog';
 import { ThemeMode } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
 import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
+import { exportApi } from '@/services/subtrackApi';
 import { useAppStore } from '@/store/appStore';
 import { useToastStore } from '@/store/toastStore';
+import {
+  buildLocalPaymentsCsv,
+  buildLocalSubscriptionsCsv,
+  shareOrDownloadCsv,
+} from '@/utils/csvExport';
 
 export default function SettingsScreen() {
   const { colors } = useAppTheme();
-  const { user, isDemoMode, subscriptions } = useWorkspaceData();
-  const { updateProfile } = useWorkspaceMutations();
+  const { user, isDemoMode, subscriptions, paymentHistory, budget } = useWorkspaceData();
+  const { updateProfile, updateBudget } = useWorkspaceMutations();
   const themeMode = useAppStore((s) => s.themeMode);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
-  const updateBudget = useAppStore((s) => s.updateBudget);
   const loadDemoData = useAppStore((s) => s.loadDemoData);
   const clearDemoData = useAppStore((s) => s.clearDemoData);
   const signOut = useAppStore((s) => s.signOut);
@@ -48,15 +53,38 @@ export default function SettingsScreen() {
   const [currencySheetOpen, setCurrencySheetOpen] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
 
-  const activeCount = subscriptions.filter((s) => s.status === 'active').length;
+  const activeCount = subscriptions.filter((s) => s.status === 'active' && !s.isTrial).length;
 
-  const handleExport = (kind: 'subscriptions' | 'payments') => {
-    showToast({
-      type: 'info',
-      title: `Preparing ${kind} CSV`,
-      message: `Export API connects in Phase 5 (${subscriptions.length} tracked records).`,
-    });
+  const handleExport = async (kind: 'subscriptions' | 'payments') => {
+    try {
+      const csvText = isDemoMode
+        ? kind === 'subscriptions'
+          ? buildLocalSubscriptionsCsv(subscriptions)
+          : buildLocalPaymentsCsv(paymentHistory, subscriptions)
+        : kind === 'subscriptions'
+          ? await exportApi.exportSubscriptionsCsv()
+          : await exportApi.exportPaymentsCsv();
+
+      const filename =
+        kind === 'subscriptions'
+          ? 'subtrack-subscriptions.csv'
+          : 'subtrack-payments.csv';
+
+      await shareOrDownloadCsv(filename, csvText);
+      showToast({
+        type: 'success',
+        title: `${kind === 'subscriptions' ? 'Subscriptions' : 'Payments'} CSV exported`,
+        message: `Prepared ${filename}.`,
+      });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Export failed',
+        message: err instanceof Error ? err.message : 'Unable to export CSV file.',
+      });
+    }
   };
 
   const handleSignOut = async () => {
@@ -161,10 +189,12 @@ export default function SettingsScreen() {
                 </Text>
               </View>
             </View>
-            <Badge
-              label={user?.planTier === 'premium' ? 'Premium' : `Free (${activeCount}/10)`}
-              tone="primary"
-            />
+            <Pressable onPress={() => setPlanModalOpen(true)}>
+              <Badge
+                label={user?.planTier === 'premium' ? 'Premium' : `Free (${activeCount}/10)`}
+                tone="primary"
+              />
+            </Pressable>
           </View>
         </Card>
 
@@ -235,7 +265,9 @@ export default function SettingsScreen() {
           {renderRow(
             <Wallet size={18} color={colors.warning} />,
             'Monthly budget',
-            'Thresholds at 70% & 90%',
+            budget.monthlyLimit > 0
+              ? `${budget.currency} ${budget.monthlyLimit} (${budget.warningThresholdPct}% / ${budget.criticalThresholdPct}%)`
+              : `Thresholds at ${budget.warningThresholdPct}% & ${budget.criticalThresholdPct}%`,
             () => router.push('/budget'),
           )}
           <View style={{ height: 1, backgroundColor: colors.borderSubtle }} />
@@ -256,27 +288,27 @@ export default function SettingsScreen() {
             <Download size={18} color={colors.success} />,
             'Export subscriptions (CSV)',
             `${subscriptions.length} subscriptions tracked`,
-            () => handleExport('subscriptions'),
+            () => void handleExport('subscriptions'),
           )}
           <View style={{ height: 1, backgroundColor: colors.borderSubtle }} />
           {renderRow(
             <Download size={18} color={colors.secondary} />,
             'Export payment history (CSV)',
             'Download confirmed & skipped renewals',
-            () => handleExport('payments'),
+            () => void handleExport('payments'),
           )}
           <View style={{ height: 1, backgroundColor: colors.borderSubtle }} />
           {renderRow(
             <Cloud size={18} color={colors.textMuted} />,
             'Cloud sync & restore',
-            isDemoMode ? 'Demo workspace (local)' : 'Syncs via NestJS API in Phase 3',
+            isDemoMode ? 'Demo workspace (local)' : 'Synced with NestJS + PostgreSQL',
             () =>
               showToast({
                 type: 'info',
                 title: 'Sync status',
                 message: isDemoMode
                   ? 'Demo mode stores state locally only.'
-                  : 'Automatic cloud backup activates once backend sync connects.',
+                  : 'Your subscriptions, budgets, and history sync with your SubTrack cloud account.',
               }),
           )}
         </Card>
@@ -392,7 +424,7 @@ export default function SettingsScreen() {
                 onPress={async () => {
                   try {
                     await updateProfile.mutateAsync({ preferredCurrency: opt.code });
-                    updateBudget({ currency: opt.code });
+                    await updateBudget.mutateAsync({ ...budget, currency: opt.code });
                     setCurrencySheetOpen(false);
                     showToast({ type: 'success', title: `Currency set to ${opt.code}` });
                   } catch (err) {
@@ -457,6 +489,28 @@ export default function SettingsScreen() {
           cancel external merchant subscriptions.
         </Text>
         <Button label="Close" onPress={() => setAboutModalOpen(false)} fullWidth />
+      </AppModal>
+
+      {/* Plan & Entitlements Modal */}
+      <AppModal
+        visible={planModalOpen}
+        onClose={() => setPlanModalOpen(false)}
+        title={user?.planTier === 'premium' ? 'SubTrack Premium' : 'SubTrack Free Plan'}
+        subtitle={
+          user?.planTier === 'premium'
+            ? 'Unlimited subscriptions, budgets, and AI insights unlocked.'
+            : `${activeCount} of 10 active paid subscriptions used on Free tier.`
+        }>
+        <View style={{ gap: 8 }}>
+          <Text style={{ fontSize: 13, lineHeight: 19, color: colors.textSecondary }}>
+            Free accounts include up to 10 active paid subscriptions, unlimited free trials,
+            timezone-aware push reminders, monthly budgets, CSV exports, and SubTrack AI queries.
+          </Text>
+          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.textMuted }}>
+            In-app billing via RevenueCat entitlements activates on App Store / Play Store release builds.
+          </Text>
+        </View>
+        <Button label="Done" onPress={() => setPlanModalOpen(false)} fullWidth />
       </AppModal>
     </ScreenContainer>
   );

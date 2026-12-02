@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useWorkspaceData } from '@/hooks/useSubTrackData';
+import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
 import { computeDashboardSummary } from '@/utils/analytics';
 import { formatReadableDate, getMonthlyEquivalent } from '@/utils/billing';
 import { formatCurrency } from '@/utils/currency';
@@ -25,12 +25,13 @@ const SUGGESTED_PROMPTS = [
   'What are my most expensive subscriptions?',
   'Which subscriptions renew this week?',
   'Which free trials are ending soon?',
-  'Show my entertainment expenses.',
+  'How is my monthly budget looking?',
 ];
 
 export default function AiAssistantScreen() {
   const { colors } = useAppTheme();
-  const { user, subscriptions, budget } = useWorkspaceData();
+  const { user, isDemoMode, subscriptions, budget } = useWorkspaceData();
+  const { sendAiMessage } = useWorkspaceMutations();
 
   const currency = user?.preferredCurrency ?? 'INR';
   const summary = useMemo(
@@ -40,16 +41,28 @@ export default function AiAssistantScreen() {
 
   const msgSeqRef = useRef(1);
   const [input, setInput] = useState('');
+  const [assistantMode, setAssistantMode] = useState<'gemini' | 'grounded_fallback' | 'demo'>(
+    isDemoMode ? 'demo' : 'gemini',
+  );
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-ai',
       role: 'assistant',
-      text: `Hi ${user?.name ?? 'there'} — I can analyze your tracked SubTrack subscriptions (${summary.activeCount} active, ${summary.trialCount} trials). Ask me about monthly spend, upcoming renewals, category totals, or savings scenarios.`,
+      text: `Hi ${user?.name ?? 'there'} — I can analyze your tracked SubTrack subscriptions (${summary.activeCount} active, ${summary.trialCount} trials). Ask me about monthly spend, upcoming renewals, category totals, budget status, or savings scenarios.`,
     },
   ]);
 
   const answerFromLocalRecords = (question: string): string => {
     const q = question.toLowerCase();
+    if (
+      q.includes('bank') ||
+      q.includes('card balance') ||
+      q.includes('statement') ||
+      q.includes('watch history')
+    ) {
+      return 'I only analyze subscriptions, payment history, and budget limits stored inside your SubTrack account — I cannot inspect bank accounts or external usage stats.';
+    }
+
     if (subscriptions.length === 0) {
       return 'You do not have any subscriptions recorded in SubTrack yet. Add a subscription first so I can calculate real totals for you.';
     }
@@ -64,6 +77,12 @@ export default function AiAssistantScreen() {
         )
         .join('\n');
       return `Active free trials (${trials.length}):\n${list}`;
+    }
+
+    if (q.includes('budget') || q.includes('limit')) {
+      return budget.monthlyLimit > 0
+        ? `Your monthly spending is ${formatCurrency(summary.monthlySpending, currency)} out of your ${formatCurrency(budget.monthlyLimit, currency)} limit (${summary.budgetUtilizationPct}%, ${summary.budgetStatus}).`
+        : `No monthly budget limit is configured yet. Current monthly spend is ${formatCurrency(summary.monthlySpending, currency)}.`;
     }
 
     if (q.includes('week') || q.includes('upcoming') || q.includes('renew')) {
@@ -108,9 +127,9 @@ export default function AiAssistantScreen() {
     return `Your current monthly equivalent spending is ${formatCurrency(summary.monthlySpending, currency)} (${formatCurrency(summary.annualProjection, currency)}/year) across ${summary.activeCount} active subscriptions, with ${summary.upcomingCount} renewal(s) in the next 7 days.`;
   };
 
-  const sendQuestion = (questionText: string) => {
+  const sendQuestion = async (questionText: string) => {
     const trimmed = questionText.trim();
-    if (!trimmed) return;
+    if (!trimmed || sendAiMessage.isPending) return;
 
     const seq = msgSeqRef.current++;
     const userMsg: ChatMessage = {
@@ -118,14 +137,54 @@ export default function AiAssistantScreen() {
       role: 'user',
       text: trimmed,
     };
-    const aiMsg: ChatMessage = {
-      id: `a-${seq}`,
-      role: 'assistant',
-      text: answerFromLocalRecords(trimmed),
-    };
 
-    setMessages((prev) => [...prev, userMsg, aiMsg]);
+    const priorHistory = messages
+      .filter((m) => m.id !== 'welcome-ai')
+      .slice(-8)
+      .map((m) => ({ role: m.role, text: m.text }));
+
+    setMessages((prev) => [...prev, userMsg]);
     setInput('');
+
+    if (isDemoMode) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${seq}`,
+          role: 'assistant',
+          text: answerFromLocalRecords(trimmed),
+        },
+      ]);
+      return;
+    }
+
+    try {
+      const response = await sendAiMessage.mutateAsync({
+        message: trimmed,
+        history: priorHistory,
+      });
+      setAssistantMode(response.mode);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${seq}`,
+          role: 'assistant',
+          text: response.reply,
+        },
+      ]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${seq}`,
+          role: 'assistant',
+          text:
+            err instanceof Error
+              ? `Could not reach SubTrack AI (${err.message}).`
+              : 'Unable to reach SubTrack AI right now. Please try again.',
+        },
+      ]);
+    }
   };
 
   return (
@@ -134,7 +193,18 @@ export default function AiAssistantScreen() {
         title="SubTrack AI"
         subtitle="Grounded strictly in your SubTrack data"
         showBack
-        rightSlot={<Badge label="Preview" tone="primary" />}
+        rightSlot={
+          <Badge
+            label={
+              assistantMode === 'demo'
+                ? 'Demo'
+                : assistantMode === 'gemini'
+                  ? 'Gemini AI'
+                  : 'Grounded'
+            }
+            tone="primary"
+          />
+        }
       />
 
       <View
@@ -149,8 +219,8 @@ export default function AiAssistantScreen() {
         }}>
         <ShieldCheck size={16} color={colors.success} />
         <Text style={{ flex: 1, fontSize: 12, lineHeight: 16, color: colors.textSecondary }}>
-          Analyzes only your SubTrack account records — never accesses bank transactions or external
-          service usage. Server-side Gemini tool calls connect in Phase 5.
+          Analyzes only your SubTrack subscriptions, payment history, and budget limits — never accesses
+          bank accounts, card statements, or external app usage.
         </Text>
       </View>
 
@@ -221,14 +291,15 @@ export default function AiAssistantScreen() {
                 placeholder="Ask about spending, renewals, or trials..."
                 value={input}
                 onChangeText={setInput}
-                onSubmitEditing={() => sendQuestion(input)}
+                onSubmitEditing={() => void sendQuestion(input)}
               />
             </View>
             <Button
               label="Send"
               size="md"
+              loading={sendAiMessage.isPending}
               leftIcon={<Send size={15} color="#FFFFFF" />}
-              onPress={() => sendQuestion(input)}
+              onPress={() => void sendQuestion(input)}
             />
           </View>
         </Card>

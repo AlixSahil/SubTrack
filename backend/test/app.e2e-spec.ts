@@ -48,6 +48,7 @@ describe('SubTrack Backend API (Integration)', () => {
     reminder: Record<string, ReturnType<typeof vi.fn>>;
     notificationDevice: Record<string, ReturnType<typeof vi.fn>>;
     notificationLog: Record<string, ReturnType<typeof vi.fn>>;
+    budget: Record<string, ReturnType<typeof vi.fn>>;
   }
 
   const mockPrisma: MockPrisma = {
@@ -110,6 +111,10 @@ describe('SubTrack Backend API (Integration)', () => {
     },
     notificationLog: {
       findMany: vi.fn().mockResolvedValue([]),
+      findUnique: vi.fn().mockResolvedValue(null),
+      upsert: vi.fn(),
+    },
+    budget: {
       findUnique: vi.fn().mockResolvedValue(null),
       upsert: vi.fn(),
     },
@@ -341,6 +346,10 @@ describe('SubTrack Backend API (Integration)', () => {
     expect(swaggerRes.body.paths['/api/v1/billing/upcoming']).toBeDefined();
     expect(swaggerRes.body.paths['/api/v1/calendar']).toBeDefined();
     expect(swaggerRes.body.paths['/api/v1/notifications/register-device']).toBeDefined();
+    expect(swaggerRes.body.paths['/api/v1/analytics/overview']).toBeDefined();
+    expect(swaggerRes.body.paths['/api/v1/budget']).toBeDefined();
+    expect(swaggerRes.body.paths['/api/v1/ai/chat']).toBeDefined();
+    expect(swaggerRes.body.paths['/api/v1/export/subscriptions']).toBeDefined();
     expect(swaggerRes.body.components.securitySchemes['supabase-jwt']).toBeDefined();
   });
 
@@ -526,5 +535,100 @@ describe('SubTrack Backend API (Integration)', () => {
     expect(calRes.body.month).toBe(2);
     expect(calRes.body.monthExpectedTotal).toBe(119);
     expect(calRes.body.items[0].date).toBe('2027-02-14');
+  });
+
+  it('serves Phase 5 budget, analytics, CSV export, and grounded AI assistant endpoints', async () => {
+    const token = signUserToken();
+
+    mockPrisma.budget.findUnique.mockResolvedValue(null);
+    mockPrisma.subscription.findMany.mockResolvedValue([
+      {
+        id: '99999999-9999-4999-8999-999999999999',
+        userId: mockUser.id,
+        serviceName: 'Netflix',
+        catalogId: 'netflix',
+        brandColor: '#E50914',
+        amount: new Prisma.Decimal('649.00'),
+        currency: 'INR',
+        billingFrequency: BillingFrequency.MONTHLY,
+        customIntervalEvery: null,
+        customIntervalUnit: null,
+        startDate: new Date(Date.UTC(2026, 0, 1)),
+        nextPaymentDate: new Date(Date.UTC(2026, 11, 10)),
+        status: SubscriptionStatus.ACTIVE,
+        isTrial: false,
+        trialEndDate: null,
+        paymentMethodLabel: 'HDFC Card',
+        notes: 'Standard',
+        category: {
+          id: 'cat-ent',
+          slug: 'entertainment',
+          name: 'Entertainment',
+          color: '#6366F1',
+        },
+      },
+    ]);
+
+    mockPrisma.budget.upsert.mockResolvedValueOnce({
+      userId: mockUser.id,
+      monthlyLimit: new Prisma.Decimal('2000.00'),
+      currency: 'INR',
+      warningThresholdPct: 70,
+      criticalThresholdPct: 90,
+    });
+
+    const budgetRes = await request(app.getHttpServer())
+      .post('/api/v1/budget')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        monthlyLimit: 2000,
+        warningThresholdPct: 70,
+        criticalThresholdPct: 90,
+      })
+      .expect(200);
+
+    expect(budgetRes.body.monthlySpending).toBe(649);
+    expect(budgetRes.body.monthlyLimit).toBe(2000);
+    expect(budgetRes.body.status).toBe('healthy');
+
+    const overviewRes = await request(app.getHttpServer())
+      .get('/api/v1/analytics/overview')
+      .query({ range: 'year' })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    expect(overviewRes.body.monthlySpending).toBe(649);
+    expect(overviewRes.body.periodEstimate).toBe(7788);
+
+    const trendRes = await request(app.getHttpServer())
+      .get('/api/v1/analytics/trends')
+      .query({ months: 3 })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    expect(trendRes.body.points).toHaveLength(3);
+
+    const exportSubsRes = await request(app.getHttpServer())
+      .get('/api/v1/export/subscriptions')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    expect(exportSubsRes.headers['content-type']).toContain('text/csv');
+    expect(exportSubsRes.text).toContain('Netflix,Entertainment,649.00,INR');
+
+    const aiStatusRes = await request(app.getHttpServer())
+      .get('/api/v1/ai/status')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(aiStatusRes.body.scope).toBe('subtrack_account_only');
+
+    const aiChatRes = await request(app.getHttpServer())
+      .post('/api/v1/ai/chat')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ message: 'How much am I spending monthly?' })
+      .expect(200);
+
+    expect(aiChatRes.body.mode).toBe('grounded_fallback');
+    expect(aiChatRes.body.reply).toContain('649');
   });
 });

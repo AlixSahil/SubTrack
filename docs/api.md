@@ -7,7 +7,7 @@ All protected routes require an `Authorization: Bearer <supabase_access_token>` 
 
 ---
 
-## Implemented Endpoints (Phases 2–4)
+## Implemented Endpoints (Phases 2–5)
 
 ### Health
 - `GET /api/v1/health` — Public liveness and PostgreSQL connectivity status (`ok` / `degraded`).
@@ -52,8 +52,19 @@ All protected routes require an `Authorization: Bearer <supabase_access_token>` 
 
 ---
 
-## Upcoming Endpoints (Phase 5)
-- `GET /api/v1/analytics/overview`, `GET /api/v1/analytics/categories`, `GET /api/v1/analytics/trends`
-- `GET|POST|PATCH /api/v1/budget`
-- `POST /api/v1/ai/chat`
-- `GET /api/v1/export/subscriptions`, `GET /api/v1/export/payments`
+### Analytics (Phase 5)
+- `GET /api/v1/analytics/overview?range=month|quarter|year` — Aggregated monthly/annual/period spend, category shares, top plans, free trials, budget health, and server-generated quantitative insights.
+- `GET /api/v1/analytics/categories` — Category monthly and annual spending breakdown.
+- `GET /api/v1/analytics/trends?months=6` — Chronological spending timeline combining recorded `PAID` payments and active baseline projections.
+
+### Budget (Phase 5)
+- `GET /api/v1/budget` — Returns configured monthly budget limit, warning/critical thresholds, remaining amount, utilization %, and health status (`healthy | warning | critical | exceeded`).
+- `POST /api/v1/budget`, `PATCH /api/v1/budget` — Upserts monthly spending limit and validates `criticalThresholdPct > warningThresholdPct`.
+
+### AI Assistant (Phase 5)
+- `GET /api/v1/ai/status` — Reports server-side Gemini readiness (`geminiConfigured`, `model`, `scope`) without exposing API secrets.
+- `POST /api/v1/ai/chat` — Accepts `message` + optional bounded `history`, executes user-scoped function calls via `@google/genai` (or server-grounded fallback if `GEMINI_API_KEY` is unconfigured), and strictly limits analysis to SubTrack records. Rate-limited to 20 requests/minute.
+
+### Data Export (Phase 5)
+- `GET /api/v1/export/subscriptions` — Streams RFC-4180 CSV export (`text/csv`) of tracked subscriptions with formula-injection neutralization.
+- `GET /api/v1/export/payments` — Streams RFC-4180 CSV export (`text/csv`) of recorded payment history.

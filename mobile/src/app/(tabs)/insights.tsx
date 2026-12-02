@@ -8,61 +8,50 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { QueryStateBanner } from '@/components/ui/QueryStateBanner';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ServiceAvatar } from '@/components/ui/ServiceAvatar';
+import { DashboardSkeleton } from '@/components/ui/Skeleton';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useWorkspaceData } from '@/hooks/useSubTrackData';
 import {
-  computeDashboardSummary,
-  computeMonthlyTrend,
-  generateDynamicInsights,
-} from '@/utils/analytics';
-import { getMonthlyEquivalent } from '@/utils/billing';
-import { formatCurrency, roundMoney } from '@/utils/currency';
+  useAnalyticsOverview,
+  useAnalyticsTrends,
+  useWorkspaceData,
+} from '@/hooks/useSubTrackData';
+import { CategoryId } from '@/types/subscription';
+import { formatReadableDate } from '@/utils/billing';
+import { formatCurrency } from '@/utils/currency';
 
 type TimeRange = 'month' | 'quarter' | 'year';
 
 export default function InsightsScreen() {
   const { colors } = useAppTheme();
-  const { user, subscriptions, paymentHistory, budget } = useWorkspaceData();
+  const { subscriptions, isUnauthorized } = useWorkspaceData();
 
   const [range, setRange] = useState<TimeRange>('month');
-  const currency = user?.preferredCurrency ?? 'INR';
+  const overviewQuery = useAnalyticsOverview(range);
+  const monthsCount = range === 'year' ? 12 : range === 'quarter' ? 3 : 6;
+  const trendsQuery = useAnalyticsTrends(monthsCount);
 
-  const summary = useMemo(
-    () => computeDashboardSummary(subscriptions, budget),
-    [subscriptions, budget],
-  );
-  const trend = useMemo(
-    () => computeMonthlyTrend(subscriptions, paymentHistory, range === 'year' ? 12 : range === 'quarter' ? 3 : 6),
-    [subscriptions, paymentHistory, range],
-  );
-  const insightLines = useMemo(
-    () => generateDynamicInsights(subscriptions, summary, currency),
-    [subscriptions, summary, currency],
-  );
-
-  const multiplier = range === 'year' ? 12 : range === 'quarter' ? 3 : 1;
+  const overview = overviewQuery.data;
+  const trendPoints = trendsQuery.data.points;
+  const currency = overview.currency;
   const periodLabel = range === 'year' ? 'Annual' : range === 'quarter' ? 'Quarterly' : 'Monthly';
-  const periodTotal = roundMoney(summary.monthlySpending * multiplier);
+  const periodTotal = overview.periodEstimate;
+  const hasAnySubs = overview.activeCount + overview.trialCount + overview.pausedCount + overview.cancelledCount > 0 || subscriptions.length > 0;
 
-  const historicalPaidTotal = useMemo(
+  const donutItems = useMemo(
     () =>
-      roundMoney(
-        paymentHistory
-          .filter((p) => p.status === 'paid')
-          .reduce((sum, p) => sum + p.amount, 0),
-      ),
-    [paymentHistory],
-  );
-
-  const topSubscriptions = useMemo(
-    () =>
-      subscriptions
-        .filter((s) => s.status === 'active' && !s.isTrial)
-        .sort((a, b) => getMonthlyEquivalent(b) - getMonthlyEquivalent(a))
-        .slice(0, 5),
-    [subscriptions],
+      overview.categoryBreakdown.map((item) => ({
+        categoryId: (item.slug as CategoryId) ?? 'other',
+        name: item.name,
+        color: item.color,
+        monthlyTotal: item.monthlyTotal,
+        annualTotal: item.annualTotal,
+        percentage: item.percentage,
+        count: item.count,
+      })),
+    [overview.categoryBreakdown],
   );
 
   return (
@@ -124,7 +113,17 @@ export default function InsightsScreen() {
           </View>
         </View>
 
-        {subscriptions.length === 0 ? (
+        {overviewQuery.isLoading ? (
+          <DashboardSkeleton />
+        ) : overviewQuery.isError ? (
+          <QueryStateBanner
+            isUnauthorized={isUnauthorized}
+            message={overviewQuery.errorMessage ?? 'Unable to load analytics.'}
+            onRetry={() => {
+              void Promise.all([overviewQuery.refetch(), trendsQuery.refetch()]);
+            }}
+          />
+        ) : !hasAnySubs ? (
           <EmptyState
             icon={<BarChart3 size={26} color={colors.primary} />}
             title="No analytics available yet"
@@ -151,7 +150,7 @@ export default function InsightsScreen() {
                   {formatCurrency(periodTotal, currency)}
                 </Text>
                 <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
-                  {summary.activeCount} active plans
+                  {overview.activeCount} active plans
                 </Text>
               </Card>
               <Card style={{ flex: 1 }} padding={14}>
@@ -166,10 +165,10 @@ export default function InsightsScreen() {
                     marginTop: 4,
                     fontVariant: ['tabular-nums'],
                   }}>
-                  {formatCurrency(historicalPaidTotal, currency)}
+                  {formatCurrency(overview.recordedPaidTotal, currency)}
                 </Text>
                 <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
-                  {paymentHistory.filter((p) => p.status === 'paid').length} confirmed payments
+                  {overview.confirmedPaymentsCount} confirmed payments
                 </Text>
               </Card>
             </View>
@@ -184,22 +183,58 @@ export default function InsightsScreen() {
                   </Text>
                 </View>
                 <Badge
-                  label={`${summary.budgetUtilizationPct}%`}
+                  label={`${overview.budget.utilizationPct}%`}
                   tone={
-                    summary.budgetStatus === 'exceeded' || summary.budgetStatus === 'critical'
+                    overview.budget.status === 'exceeded' || overview.budget.status === 'critical'
                       ? 'danger'
-                      : summary.budgetStatus === 'warning'
+                      : overview.budget.status === 'warning'
                         ? 'warning'
                         : 'success'
                   }
                 />
               </View>
               <Text style={{ fontSize: 13, color: colors.textSecondary }}>
-                {budget.monthlyLimit > 0
-                  ? `${formatCurrency(summary.monthlySpending, currency)} of ${formatCurrency(budget.monthlyLimit, currency)} monthly budget`
+                {overview.budget.monthlyLimit > 0
+                  ? `${formatCurrency(overview.monthlySpending, currency)} of ${formatCurrency(overview.budget.monthlyLimit, overview.budget.currency)} monthly budget`
                   : 'No monthly budget limit configured yet — tap to set one.'}
               </Text>
             </Card>
+
+            {overview.trials.length > 0 ? (
+              <Card padding={16}>
+                <View style={{ gap: 10 }}>
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text }}>
+                    Active free trials ({overview.trials.length})
+                  </Text>
+                  {overview.trials.map((trial) => (
+                    <Pressable
+                      key={trial.id}
+                      onPress={() => router.push(`/subscription/${trial.id}`)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: 11,
+                        borderRadius: 12,
+                        backgroundColor: colors.elevated,
+                      }}>
+                      <View>
+                        <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text }}>
+                          {trial.serviceName}
+                        </Text>
+                        <Text style={{ fontSize: 12, color: colors.textSecondary }}>
+                          Ends {formatReadableDate(trial.trialEndDate)} · Post-trial {formatCurrency(trial.amount, trial.currency)}
+                        </Text>
+                      </View>
+                      <Badge
+                        label={trial.daysRemaining <= 0 ? 'Ends today' : `${trial.daysRemaining}d left`}
+                        tone={trial.daysRemaining <= 3 ? 'warning' : 'primary'}
+                      />
+                    </Pressable>
+                  ))}
+                </View>
+              </Card>
+            ) : null}
 
             {/* Smart Generated Insights */}
             <Card padding={16}>
@@ -210,7 +245,7 @@ export default function InsightsScreen() {
                     Key observations
                   </Text>
                 </View>
-                {insightLines.map((line, idx) => (
+                {overview.insights.map((line, idx) => (
                   <View
                     key={idx}
                     style={{
@@ -230,14 +265,14 @@ export default function InsightsScreen() {
             </Card>
 
             <MonthlyTrendChart
-              data={trend.slice(-6)}
+              data={trendPoints.slice(-6)}
               currency={currency}
               title="Spending trend"
             />
 
             <CategoryDonutChart
-              items={summary.categoryBreakdown}
-              monthlyTotal={summary.monthlySpending}
+              items={donutItems}
+              monthlyTotal={overview.monthlySpending}
               currency={currency}
             />
 
@@ -247,41 +282,38 @@ export default function InsightsScreen() {
                 <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text }}>
                   Highest monthly commitments
                 </Text>
-                {topSubscriptions.map((sub) => {
-                  const monthlyEq = getMonthlyEquivalent(sub);
-                  return (
-                    <Pressable
-                      key={sub.id}
-                      onPress={() => router.push(`/subscription/${sub.id}`)}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                      }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                        <ServiceAvatar
-                          name={sub.serviceName}
-                          brandColor={sub.brandColor}
-                          categoryId={sub.categoryId}
-                          size={36}
-                        />
-                        <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: colors.text, flex: 1 }}>
-                          {sub.serviceName}
-                        </Text>
-                      </View>
-                      <Text
-                        style={{
-                          fontSize: 14,
-                          fontWeight: '700',
-                          color: colors.text,
-                          fontVariant: ['tabular-nums'],
-                        }}>
-                        {formatCurrency(monthlyEq, sub.currency)}/mo
+                {overview.topSubscriptions.map((sub) => (
+                  <Pressable
+                    key={sub.id}
+                    onPress={() => router.push(`/subscription/${sub.id}`)}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                      <ServiceAvatar
+                        name={sub.serviceName}
+                        brandColor={sub.brandColor ?? undefined}
+                        categoryId={(sub.category.slug as CategoryId) ?? 'other'}
+                        size={36}
+                      />
+                      <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: colors.text, flex: 1 }}>
+                        {sub.serviceName}
                       </Text>
-                    </Pressable>
-                  );
-                })}
+                    </View>
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: '700',
+                        color: colors.text,
+                        fontVariant: ['tabular-nums'],
+                      }}>
+                      {formatCurrency(sub.monthlyEquivalent, sub.currency)}/mo
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
             </Card>
 

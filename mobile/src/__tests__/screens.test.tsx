@@ -8,6 +8,8 @@ import HomeDashboardScreen from '@/app/(tabs)/index';
 import InsightsScreen from '@/app/(tabs)/insights';
 import SettingsScreen from '@/app/(tabs)/settings';
 import SubscriptionsScreen from '@/app/(tabs)/subscriptions';
+import AiAssistantScreen from '@/app/ai-assistant';
+import BudgetScreen from '@/app/budget';
 import NotificationsSettingsScreen from '@/app/notifications-settings';
 import { useAppStore } from '@/store/appStore';
 
@@ -96,5 +98,18 @@ describe('Phase 1 & 3 Core Screens', () => {
     expect(notif.getByText('Notification settings')).toBeTruthy();
     expect(notif.getByText('Renewal push alerts')).toBeTruthy();
     expect(notif.getByText('Registered devices')).toBeTruthy();
+  });
+
+  it('renders Budget and AI Assistant screens with grounded prompt interaction', async () => {
+    useAppStore.getState().enterDemoMode();
+
+    const budget = await renderWithQuery(<BudgetScreen />);
+    expect(budget.getByText('Monthly budget')).toBeTruthy();
+    expect(budget.getByText('Save Budget')).toBeTruthy();
+
+    const ai = await renderWithQuery(<AiAssistantScreen />);
+    expect(ai.getByText('SubTrack AI')).toBeTruthy();
+    await fireEvent.press(ai.getByText('How much am I spending every month?'));
+    expect(ai.getByText(/monthly equivalent spending/i)).toBeTruthy();
   });
 });

@@ -4,10 +4,15 @@ import { useMemo } from 'react';
 import { CATEGORY_MAP, SERVICE_CATALOG } from '@/constants/catalog';
 import { ApiError } from '@/services/apiClient';
 import {
+  AnalyticsOverviewResponse,
+  AnalyticsTrendsResponse,
   CalendarEventItem,
   CalendarProjectionResponse,
+  aiApi,
+  analyticsApi,
   authApi,
   billingApi,
+  budgetApi,
   calendarApi,
   categoriesApi,
   notificationsApi,
@@ -16,12 +21,18 @@ import {
 } from '@/services/subtrackApi';
 import { CreateSubscriptionInput, useAppStore } from '@/store/appStore';
 import {
+  BudgetConfig,
   PaymentStatus,
   Subscription,
   SubscriptionStatus,
   UserProfile,
 } from '@/types/subscription';
-import { projectRecurringDatesInWindow } from '@/utils/billing';
+import {
+  computeDashboardSummary,
+  computeMonthlyTrend,
+  generateDynamicInsights,
+} from '@/utils/analytics';
+import { getDaysUntil, getMonthlyEquivalent, projectRecurringDatesInWindow } from '@/utils/billing';
 import { roundMoney } from '@/utils/currency';
 
 export const subtrackKeys = {
@@ -33,6 +44,11 @@ export const subtrackKeys = {
     [...subtrackKeys.all, 'history', subscriptionId ?? 'all'] as const,
   calendar: (year: number, month: number) =>
     [...subtrackKeys.all, 'calendar', year, month] as const,
+  budget: () => [...subtrackKeys.all, 'budget'] as const,
+  analyticsOverview: (range: 'month' | 'quarter' | 'year') =>
+    [...subtrackKeys.all, 'analytics', 'overview', range] as const,
+  analyticsTrends: (months: number) =>
+    [...subtrackKeys.all, 'analytics', 'trends', months] as const,
   notificationPreferences: () => [...subtrackKeys.all, 'notification-preferences'] as const,
   notificationLogs: () => [...subtrackKeys.all, 'notification-logs'] as const,
   catalog: () => [...subtrackKeys.all, 'catalog'] as const,
@@ -141,7 +157,7 @@ export function useWorkspaceData() {
   const localUser = useAppStore((s) => s.user);
   const localSubscriptions = useAppStore((s) => s.subscriptions);
   const localHistory = useAppStore((s) => s.paymentHistory);
-  const budget = useAppStore((s) => s.budget);
+  const localBudget = useAppStore((s) => s.budget);
 
   const liveEnabled = isAuthenticated && !isDemoMode;
 
@@ -163,13 +179,19 @@ export function useWorkspaceData() {
     enabled: liveEnabled,
   });
 
+  const budgetQuery = useQuery({
+    queryKey: subtrackKeys.budget(),
+    queryFn: budgetApi.get,
+    enabled: liveEnabled,
+  });
+
   if (!liveEnabled) {
     return {
       isDemoMode,
       user: localUser,
       subscriptions: localSubscriptions,
       paymentHistory: localHistory,
-      budget,
+      budget: localBudget,
       isLoading: false,
       isError: false,
       errorMessage: null as string | null,
@@ -178,21 +200,35 @@ export function useWorkspaceData() {
     };
   }
 
-  const err = subsQuery.error ?? historyQuery.error ?? profileQuery.error;
+  const err =
+    subsQuery.error ?? historyQuery.error ?? profileQuery.error ?? budgetQuery.error;
   const apiErr = err instanceof ApiError ? err : null;
+  const resolvedBudget: BudgetConfig = budgetQuery.data
+    ? {
+        monthlyLimit: budgetQuery.data.monthlyLimit,
+        currency: budgetQuery.data.currency,
+        warningThresholdPct: budgetQuery.data.warningThresholdPct,
+        criticalThresholdPct: budgetQuery.data.criticalThresholdPct,
+      }
+    : localBudget;
 
   return {
     isDemoMode: false,
     user: profileQuery.data ?? localUser,
     subscriptions: subsQuery.data ?? [],
     paymentHistory: historyQuery.data ?? [],
-    budget,
+    budget: resolvedBudget,
     isLoading: subsQuery.isLoading || historyQuery.isLoading,
     isError: Boolean(subsQuery.isError || historyQuery.isError),
     errorMessage: err instanceof Error ? err.message : null,
     isUnauthorized: Boolean(apiErr?.isUnauthorized),
     refetch: async () => {
-      await Promise.all([profileQuery.refetch(), subsQuery.refetch(), historyQuery.refetch()]);
+      await Promise.all([
+        profileQuery.refetch(),
+        subsQuery.refetch(),
+        historyQuery.refetch(),
+        budgetQuery.refetch(),
+      ]);
     },
   };
 }
@@ -372,6 +408,36 @@ export function useWorkspaceMutations() {
     },
   });
 
+  const updateBudget = useMutation({
+    mutationFn: async (payload: BudgetConfig) => {
+      if (isDemoMode) {
+        store.updateBudget(payload);
+        return null;
+      }
+      const saved = await budgetApi.save(payload);
+      store.updateBudget({
+        monthlyLimit: saved.monthlyLimit,
+        currency: saved.currency,
+        warningThresholdPct: saved.warningThresholdPct,
+        criticalThresholdPct: saved.criticalThresholdPct,
+      });
+      await invalidateAll();
+      return saved;
+    },
+  });
+
+  const sendAiMessage = useMutation({
+    mutationFn: async ({
+      message,
+      history,
+    }: {
+      message: string;
+      history?: { role: 'user' | 'assistant'; text: string }[];
+    }) => {
+      return aiApi.chat(message, history);
+    },
+  });
+
   return {
     createSubscription,
     updateSubscription,
@@ -383,6 +449,180 @@ export function useWorkspaceMutations() {
     updateNotificationPreferences,
     registerPushDevice,
     removePushDevice,
+    updateBudget,
+    sendAiMessage,
+  };
+}
+
+export function useAnalyticsOverview(range: 'month' | 'quarter' | 'year' = 'month') {
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const isDemoMode = useAppStore((s) => s.isDemoMode);
+  const localUser = useAppStore((s) => s.user);
+  const localSubscriptions = useAppStore((s) => s.subscriptions);
+  const localHistory = useAppStore((s) => s.paymentHistory);
+  const localBudget = useAppStore((s) => s.budget);
+
+  const liveEnabled = isAuthenticated && !isDemoMode;
+
+  const query = useQuery({
+    queryKey: subtrackKeys.analyticsOverview(range),
+    queryFn: () => analyticsApi.getOverview(range),
+    enabled: liveEnabled,
+  });
+
+  const localOverview = useMemo<AnalyticsOverviewResponse>(() => {
+    const currency = localUser?.preferredCurrency ?? 'INR';
+    const summary = computeDashboardSummary(localSubscriptions, localBudget);
+    const multiplier = range === 'year' ? 12 : range === 'quarter' ? 3 : 1;
+    const paidRecords = localHistory.filter((p) => p.status === 'paid');
+    const recordedPaidTotal = roundMoney(paidRecords.reduce((sum, p) => sum + p.amount, 0));
+
+    const topSubscriptions = localSubscriptions
+      .filter((s) => s.status === 'active' && !s.isTrial)
+      .sort((a, b) => getMonthlyEquivalent(b) - getMonthlyEquivalent(a))
+      .slice(0, 5)
+      .map((s) => ({
+        id: s.id,
+        serviceName: s.serviceName,
+        catalogId: s.catalogId ?? null,
+        brandColor: s.brandColor ?? null,
+        category: {
+          id: s.categoryId,
+          slug: s.categoryId,
+          name: CATEGORY_MAP[s.categoryId]?.name ?? 'Other',
+          color: CATEGORY_MAP[s.categoryId]?.color ?? '#64748B',
+        },
+        amount: s.amount,
+        monthlyEquivalent: getMonthlyEquivalent(s),
+        currency: s.currency,
+        billingFrequency: s.billingFrequency.toUpperCase(),
+        nextPaymentDate: s.nextPaymentDate,
+      }));
+
+    const trials = localSubscriptions
+      .filter((s) => s.isTrial || s.status === 'trial')
+      .map((s) => {
+        const trialEndDate = s.trialEndDate ?? s.nextPaymentDate;
+        return {
+          id: s.id,
+          serviceName: s.serviceName,
+          amount: s.amount,
+          currency: s.currency,
+          trialEndDate,
+          daysRemaining: getDaysUntil(trialEndDate),
+        };
+      })
+      .sort((a, b) => a.trialEndDate.localeCompare(b.trialEndDate));
+
+    return {
+      range,
+      currency,
+      monthlySpending: summary.monthlySpending,
+      annualProjection: summary.annualProjection,
+      periodEstimate: roundMoney(summary.monthlySpending * multiplier),
+      activeCount: summary.activeCount,
+      trialCount: summary.trialCount,
+      pausedCount: summary.pausedCount,
+      cancelledCount: localSubscriptions.filter((s) => s.status === 'cancelled').length,
+      recordedPaidTotal,
+      confirmedPaymentsCount: paidRecords.length,
+      budget: {
+        monthlyLimit: localBudget.monthlyLimit,
+        currency: localBudget.currency,
+        warningThresholdPct: localBudget.warningThresholdPct,
+        criticalThresholdPct: localBudget.criticalThresholdPct,
+        monthlySpending: summary.monthlySpending,
+        utilizationPct: summary.budgetUtilizationPct,
+        remaining: summary.budgetRemaining,
+        status: summary.budgetStatus,
+      },
+      categoryBreakdown: summary.categoryBreakdown.map((c) => ({
+        categoryId: c.categoryId,
+        slug: c.categoryId,
+        name: c.name,
+        color: c.color,
+        monthlyTotal: c.monthlyTotal,
+        annualTotal: c.annualTotal,
+        percentage: c.percentage,
+        count: c.count,
+      })),
+      topSubscriptions,
+      trials,
+      insights: generateDynamicInsights(localSubscriptions, summary, currency),
+    };
+  }, [localUser?.preferredCurrency, localSubscriptions, localHistory, localBudget, range]);
+
+  if (!liveEnabled) {
+    return {
+      data: localOverview,
+      isLoading: false,
+      isError: false,
+      errorMessage: null as string | null,
+      refetch: async () => undefined,
+    };
+  }
+
+  return {
+    data: query.data ?? localOverview,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    errorMessage: query.error instanceof Error ? query.error.message : null,
+    refetch: async () => {
+      await query.refetch();
+    },
+  };
+}
+
+export function useAnalyticsTrends(months = 6) {
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const isDemoMode = useAppStore((s) => s.isDemoMode);
+  const localUser = useAppStore((s) => s.user);
+  const localSubscriptions = useAppStore((s) => s.subscriptions);
+  const localHistory = useAppStore((s) => s.paymentHistory);
+
+  const liveEnabled = isAuthenticated && !isDemoMode;
+
+  const query = useQuery({
+    queryKey: subtrackKeys.analyticsTrends(months),
+    queryFn: () => analyticsApi.getTrends(months),
+    enabled: liveEnabled,
+  });
+
+  const localTrend = useMemo<AnalyticsTrendsResponse>(() => {
+    const points = computeMonthlyTrend(localSubscriptions, localHistory, months).map((p) => ({
+      ...p,
+      recordedAmount: p.isProjected ? 0 : p.amount,
+      isProjected: Boolean(p.isProjected),
+    }));
+    const baseline = roundMoney(
+      localSubscriptions
+        .filter((s) => s.status === 'active' && !s.isTrial)
+        .reduce((sum, s) => sum + getMonthlyEquivalent(s), 0),
+    );
+    return {
+      currency: localUser?.preferredCurrency ?? 'INR',
+      months,
+      baselineMonthlySpending: baseline,
+      points,
+    };
+  }, [localSubscriptions, localHistory, months, localUser?.preferredCurrency]);
+
+  if (!liveEnabled) {
+    return {
+      data: localTrend,
+      isLoading: false,
+      isError: false,
+      refetch: async () => undefined,
+    };
+  }
+
+  return {
+    data: query.data ?? localTrend,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: async () => {
+      await query.refetch();
+    },
   };
 }
 

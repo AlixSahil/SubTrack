@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { router } from 'expo-router';
 import { AlertTriangle, CheckCircle2, Wallet } from 'lucide-react-native';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Text, View } from 'react-native';
 import { z } from 'zod';
@@ -13,8 +13,7 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useWorkspaceData } from '@/hooks/useSubTrackData';
-import { useAppStore } from '@/store/appStore';
+import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
 import { useToastStore } from '@/store/toastStore';
 import { computeDashboardSummary } from '@/utils/analytics';
 import { formatCurrency } from '@/utils/currency';
@@ -53,7 +52,7 @@ type BudgetForm = z.infer<typeof budgetSchema>;
 export default function BudgetScreen() {
   const { colors } = useAppTheme();
   const { user, subscriptions, budget } = useWorkspaceData();
-  const updateBudget = useAppStore((s) => s.updateBudget);
+  const { updateBudget } = useWorkspaceMutations();
   const showToast = useToastStore((s) => s.showToast);
 
   const currency = user?.preferredCurrency ?? budget.currency;
@@ -65,6 +64,7 @@ export default function BudgetScreen() {
   const {
     control,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<BudgetForm>({
     resolver: zodResolver(budgetSchema),
@@ -75,15 +75,31 @@ export default function BudgetScreen() {
     },
   });
 
-  const onSave = (data: BudgetForm) => {
-    updateBudget({
-      monthlyLimit: Number(data.monthlyLimitText),
-      warningThresholdPct: Number(data.warningPctText),
-      criticalThresholdPct: Number(data.criticalPctText),
-      currency,
+  useEffect(() => {
+    reset({
+      monthlyLimitText: String(budget.monthlyLimit),
+      warningPctText: String(budget.warningThresholdPct),
+      criticalPctText: String(budget.criticalThresholdPct),
     });
-    showToast({ type: 'success', title: 'Monthly budget updated' });
-    router.back();
+  }, [budget.monthlyLimit, budget.warningThresholdPct, budget.criticalThresholdPct, reset]);
+
+  const onSave = async (data: BudgetForm) => {
+    try {
+      await updateBudget.mutateAsync({
+        monthlyLimit: Number(data.monthlyLimitText),
+        warningThresholdPct: Number(data.warningPctText),
+        criticalThresholdPct: Number(data.criticalPctText),
+        currency,
+      });
+      showToast({ type: 'success', title: 'Monthly budget updated' });
+      router.back();
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Save failed',
+        message: err instanceof Error ? err.message : 'Unable to save monthly budget.',
+      });
+    }
   };
 
   const statusTone =
@@ -233,7 +249,13 @@ export default function BudgetScreen() {
               </View>
             </View>
 
-            <Button label="Save Budget" size="lg" fullWidth onPress={handleSubmit(onSave)} />
+            <Button
+              label="Save Budget"
+              size="lg"
+              fullWidth
+              loading={updateBudget.isPending}
+              onPress={handleSubmit(onSave)}
+            />
           </View>
         </Card>
       </View>

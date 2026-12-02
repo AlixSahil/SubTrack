@@ -5,6 +5,7 @@ import {
   mapInputToApiPayload,
 } from '@/services/subtrackApi';
 import { isSupabaseConfigured } from '@/services/supabase';
+import { buildLocalPaymentsCsv, buildLocalSubscriptionsCsv, escapeCsvCell } from '@/utils/csvExport';
 
 describe('API Contract & Mapper Consistency', () => {
   it('maps backend API subscription payload into mobile Subscription model cleanly', () => {
@@ -93,5 +94,60 @@ describe('API Contract & Mapper Consistency', () => {
 
   it('reports Supabase as unconfigured when placeholder env vars are absent', () => {
     expect(isSupabaseConfigured()).toBe(false);
+  });
+
+  it('builds formula-safe CSV exports for subscriptions and payment history', () => {
+    expect(escapeCsvCell('=1+1')).toBe("'=1+1");
+    const subsCsv = buildLocalSubscriptionsCsv([
+      {
+        id: 's1',
+        serviceName: 'Netflix',
+        categoryId: 'entertainment',
+        amount: 649,
+        currency: 'INR',
+        billingFrequency: 'monthly',
+        startDate: '2026-01-01',
+        nextPaymentDate: '2026-12-03',
+        status: 'active',
+        isTrial: false,
+        reminders: [],
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    expect(subsCsv).toContain('Netflix,Entertainment,649.00,INR,MONTHLY,649.00');
+
+    const payCsv = buildLocalPaymentsCsv(
+      [
+        {
+          id: 'p1',
+          subscriptionId: 's1',
+          amount: 649,
+          currency: 'INR',
+          paidDate: '2026-12-03',
+          status: 'paid',
+          notes: 'UPI',
+          createdAt: '2026-12-03T00:00:00Z',
+        },
+      ],
+      [
+        {
+          id: 's1',
+          serviceName: 'Netflix',
+          categoryId: 'entertainment',
+          amount: 649,
+          currency: 'INR',
+          billingFrequency: 'monthly',
+          startDate: '2026-01-01',
+          nextPaymentDate: '2026-12-03',
+          status: 'active',
+          isTrial: false,
+          reminders: [],
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+    );
+    expect(payCsv).toContain('2026-12-03,Netflix,649.00,INR,PAID,UPI');
   });
 });

@@ -1,6 +1,6 @@
 # SubTrack — Engineering Progress Log
 
-**Current Phase:** Phase 4 Complete — Ready for Phase 5 (Insights & Premium Features)  
+**Current Phase:** Phase 5 Complete — Ready for Phase 6 (Production Readiness)  
 **Last Updated:** 2026-12-02
 
 ---
@@ -40,10 +40,22 @@
   - Built Expo Notifications handler, permission/token acquisition, Android channel setup, and tap-to-open subscription deep link listener in [pushNotifications.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/mobile/src/services/pushNotifications.ts) and [_layout.tsx](file:///c:/Users/mmpli/Documents/Subscription%20Management/mobile/src/app/_layout.tsx).
   - Updated `notifications-settings.tsx` to display/manage registered backend push devices, sync current device token, and inspect recent delivery logs; updated `calendar.tsx` to load backend `GET /api/v1/calendar` when live and project recurring future months in Demo Mode cleanly.
 - **Phase 4 Testing:** Added timezone & DST unit tests ([timezone.util.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/common/utils/timezone.util.spec.ts)), reminder scheduler & processor tests ([reminders.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/reminders/reminders.spec.ts)), calendar projection tests ([calendar.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/calendar/calendar.service.spec.ts)), expanded Supertest e2e coverage ([app.e2e-spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/test/app.e2e-spec.ts)), and mobile projection/screen tests.
+- Pushed Phase 4 commit `743f096` to `origin/main`.
+
+### Phase 5 — Insights and Premium Features
+- **Backend Budget, Analytics & Export:**
+  - Implemented `BudgetModule` (`GET|POST|PATCH /api/v1/budget`) evaluating utilization percentages and threshold states (`healthy | warning | critical | exceeded`) with strict `criticalThresholdPct > warningThresholdPct` validation.
+  - Implemented `AnalyticsModule` (`GET /api/v1/analytics/overview`, `GET /api/v1/analytics/categories`, `GET /api/v1/analytics/trends`) computing monthly/annual/period spend, category distributions, trial countdowns, trend baselines, and quantitative insights.
+  - Implemented `ExportModule` (`GET /api/v1/export/subscriptions`, `GET /api/v1/export/payments`) returning RFC-4180 CSV downloads with formula-injection neutralization (`escapeCsvCell`).
+- **Gemini AI Assistant (`@google/genai`):**
+  - Built `AiModule` (`GET /api/v1/ai/status`, `POST /api/v1/ai/chat`) rate-limited to 20 req/min (`@Throttle`), invoking server-side `@google/genai@3.6.1` function declarations scoped strictly to authenticated `user.id` records (`get_spending_summary`, `list_user_subscriptions`, `get_upcoming_renewals`, `get_budget_status`, `calculate_savings_scenarios`), with grounded fallback when `GEMINI_API_KEY` is unconfigured and explicit non-bank/non-usage scope enforcement.
+- **Mobile Phase 5 Integration:**
+  - Extended `apiClient.ts` (`responseType: 'text'`) and `subtrackApi.ts` / `useSubTrackData.ts` (`budgetApi`, `analyticsApi`, `exportApi`, `aiApi`, `useAnalyticsOverview`, `useAnalyticsTrends`, `updateBudget`, `sendAiMessage`).
+  - Wired `insights.tsx`, `budget.tsx`, `ai-assistant.tsx`, CSV sharing/download in [csvExport.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/mobile/src/utils/csvExport.ts) + `settings.tsx`, and Plan & Entitlements summary modal (`Free 10 active limit` / RevenueCat-ready release note).
+- **Phase 5 Testing:** Added backend unit tests ([budget.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/budget/budget.service.spec.ts), [analytics.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/analytics/analytics.service.spec.ts), [export.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/export/export.service.spec.ts), [ai.service.spec.ts](file:///c:/Users/mmpli/Documents/Subscription%20Management/backend/src/ai/ai.service.spec.ts)), Phase 5 e2e tests in `app.e2e-spec.ts`, and mobile CSV/screen tests.
 
 ## Pending Tasks
-- **Phase 5 — Insights and premium features:** Backend `AnalyticsModule`, `BudgetModule` threshold alerts, free trial lifecycle tracking, `@google/genai` AI assistant with user-scoped functions, CSV export, and RevenueCat-ready entitlements.
-- **Phase 6 — Production readiness:** Full QA, security review, physical device verification, EAS Build, and `docs/app-store-release.md`.
+- **Phase 6 — Production readiness:** Full QA, security review, Nginx & production Docker hardening, EAS Build configuration (`eas.json`), and `docs/app-store-release.md`.
 
 ## Key Architectural Decisions
 1. **Chunked `expo-secure-store` Supabase Storage Adapter:** Splits Supabase session JSON across `<1800`-byte SecureStore keys on iOS/Android (avoiding the 2048-byte native entry cap without storing unencrypted tokens in AsyncStorage) with `localStorage` fallback on Web.
