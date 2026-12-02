@@ -50,26 +50,89 @@ export function calculateNextRenewalDate(
   customEvery?: number | null,
   customUnit?: CustomIntervalUnitCode | null,
 ): string {
+  return advanceBillingCycles(fromDate, 1, frequency, customEvery, customUnit);
+}
+
+/**
+ * Advances an anchor date by `cycles` repetitions while keeping month-end day anchoring.
+ */
+export function advanceBillingCycles(
+  anchorDate: string,
+  cycles: number,
+  frequency: BillingFrequencyCode,
+  customEvery?: number | null,
+  customUnit?: CustomIntervalUnitCode | null,
+): string {
+  if (cycles === 0) return anchorDate;
+
   switch (frequency) {
     case 'WEEKLY':
-      return addDaysToDateOnly(fromDate, 7);
+      return addDaysToDateOnly(anchorDate, cycles * 7);
     case 'MONTHLY':
-      return addMonthsCalendar(fromDate, 1);
+      return addMonthsCalendar(anchorDate, cycles);
     case 'QUARTERLY':
-      return addMonthsCalendar(fromDate, 3);
+      return addMonthsCalendar(anchorDate, cycles * 3);
     case 'HALF_YEARLY':
-      return addMonthsCalendar(fromDate, 6);
+      return addMonthsCalendar(anchorDate, cycles * 6);
     case 'YEARLY':
-      return addMonthsCalendar(fromDate, 12);
+      return addMonthsCalendar(anchorDate, cycles * 12);
     case 'CUSTOM': {
       const every = Math.max(1, customEvery ?? 1);
       const unit = customUnit ?? 'MONTHS';
-      if (unit === 'DAYS') return addDaysToDateOnly(fromDate, every);
-      if (unit === 'WEEKS') return addDaysToDateOnly(fromDate, every * 7);
-      if (unit === 'MONTHS') return addMonthsCalendar(fromDate, every);
-      return addMonthsCalendar(fromDate, every * 12);
+      if (unit === 'DAYS') return addDaysToDateOnly(anchorDate, cycles * every);
+      if (unit === 'WEEKS') return addDaysToDateOnly(anchorDate, cycles * every * 7);
+      if (unit === 'MONTHS') return addMonthsCalendar(anchorDate, cycles * every);
+      return addMonthsCalendar(anchorDate, cycles * every * 12);
     }
   }
+}
+
+/**
+ * Projects all recurring occurrences of an active subscription inside `[windowStart, windowEnd]`.
+ */
+export function projectRecurringDatesInWindow(
+  anchorDate: string,
+  windowStart: string,
+  windowEnd: string,
+  frequency: BillingFrequencyCode,
+  customEvery?: number | null,
+  customUnit?: CustomIntervalUnitCode | null,
+): string[] {
+  if (windowEnd < windowStart || anchorDate > windowEnd) {
+    return [];
+  }
+
+  let startCycle = 0;
+  if (anchorDate < windowStart) {
+    const startDaysDiff = Math.floor(
+      (parseDateOnly(windowStart).getTime() - parseDateOnly(anchorDate).getTime()) /
+        (1000 * 60 * 60 * 24),
+    );
+    if (frequency === 'WEEKLY') {
+      startCycle = Math.max(0, Math.floor(startDaysDiff / 7));
+    } else if (frequency === 'CUSTOM' && (customUnit === 'DAYS' || customUnit === 'WEEKS')) {
+      const stepDays = customUnit === 'WEEKS' ? Math.max(1, customEvery ?? 1) * 7 : Math.max(1, customEvery ?? 1);
+      startCycle = Math.max(0, Math.floor(startDaysDiff / stepDays));
+    }
+  }
+
+  const occurrences: string[] = [];
+  const maxSteps = 500;
+  for (let i = 0; i < maxSteps; i++) {
+    const dateStr = advanceBillingCycles(
+      anchorDate,
+      startCycle + i,
+      frequency,
+      customEvery,
+      customUnit,
+    );
+    if (dateStr > windowEnd) break;
+    if (dateStr >= windowStart) {
+      occurrences.push(dateStr);
+    }
+  }
+
+  return occurrences;
 }
 
 export function calculateMonthlyEquivalent(

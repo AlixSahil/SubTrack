@@ -38,7 +38,7 @@ Evaluated against npm registry on **2026-12-01**:
 | State & Data | `zustand@^5.x`, `@tanstack/react-query@^5.x` | Lightweight client/theme/auth state + resilient API caching & offline states. |
 | Backend Framework | `@nestjs/core@^12.6.3`, `@nestjs/common`, `@nestjs/swagger` | Production modular REST API with OpenAPI docs. |
 | ORM & Database | `prisma@^7.10.1`, `@prisma/client@^7.10.1`, PostgreSQL 16+ | **Pinned to v7.10.1 stable:** bare `prisma@latest` currently resolves to `8.0.0-rc.36` (RC), and Prisma 6 is end-of-active-support. |
-| Queues & Cache | `bullmq`, `ioredis`, Redis 7+ | Persistent delayed jobs for renewal reminders, retry backoff, and idempotency. |
+| Queues & Push | `@nestjs/bullmq@^12.0.2`, `bullmq@^6.7.10`, `ioredis@^6.1.0`, `expo-server-sdk@^8.0.0` | Persistent delayed jobs for renewal reminders, exponential retry backoff, idempotency, and chunked Expo Push dispatch. |
 | Backend Testing | `vitest@^5.1.2` + `typescript` decorator transform + `@nestjs/testing` + `supertest` | **Alternative to Jest on NestJS 12:** NestJS 12 (`@nestjs/common@12.6.3`, `@nestjs/core@12.6.3`, `@nestjs/swagger@12.1.3`) ships as native ESM (`"type": "module"`), while mixed ecosystem plugins (`@nestjs/throttler@6.8.0`, `jwks-rsa@4.1.0` -> `jose`) rely on Node's `require(esm)` which Jest's VM module loader rejects. Vitest (matching NestJS 12's official `ts-esm` schematics) resolves ESM + CJS cleanly while preserving NestJS testing utilities and Supertest integration tests. Mobile keeps `jest` + `jest-expo`. |
 | AI SDK (Phase 5) | `@google/genai@^3.6.1` | **Alternative to `@google/generative-ai` (`0.24.1`):** `@google/generative-ai` is legacy/deprecated; `@google/genai` is Google's official maintained SDK with function calling. |
 

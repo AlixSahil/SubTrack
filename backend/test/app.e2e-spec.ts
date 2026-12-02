@@ -8,6 +8,8 @@ import { AppModule } from '../src/app.module';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import {
   BillingFrequency,
+  DevicePlatform,
+  NotificationDeliveryStatus,
   PaymentStatus,
   PlanTier,
   Prisma,
@@ -44,6 +46,8 @@ describe('SubTrack Backend API (Integration)', () => {
     subscription: Record<string, ReturnType<typeof vi.fn>>;
     paymentHistory: Record<string, ReturnType<typeof vi.fn>>;
     reminder: Record<string, ReturnType<typeof vi.fn>>;
+    notificationDevice: Record<string, ReturnType<typeof vi.fn>>;
+    notificationLog: Record<string, ReturnType<typeof vi.fn>>;
   }
 
   const mockPrisma: MockPrisma = {
@@ -81,6 +85,7 @@ describe('SubTrack Backend API (Integration)', () => {
       count: vi.fn().mockResolvedValue(1),
       findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn().mockResolvedValue(null),
+      findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
@@ -95,6 +100,18 @@ describe('SubTrack Backend API (Integration)', () => {
     },
     reminder: {
       deleteMany: vi.fn(),
+    },
+    notificationDevice: {
+      upsert: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      findFirst: vi.fn().mockResolvedValue(null),
+      delete: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    notificationLog: {
+      findMany: vi.fn().mockResolvedValue([]),
+      findUnique: vi.fn().mockResolvedValue(null),
+      upsert: vi.fn(),
     },
   };
 
@@ -322,6 +339,8 @@ describe('SubTrack Backend API (Integration)', () => {
     expect(swaggerRes.body.info.title).toBe('SubTrack API');
     expect(swaggerRes.body.paths['/api/v1/subscriptions']).toBeDefined();
     expect(swaggerRes.body.paths['/api/v1/billing/upcoming']).toBeDefined();
+    expect(swaggerRes.body.paths['/api/v1/calendar']).toBeDefined();
+    expect(swaggerRes.body.paths['/api/v1/notifications/register-device']).toBeDefined();
     expect(swaggerRes.body.components.securitySchemes['supabase-jwt']).toBeDefined();
   });
 
@@ -386,5 +405,126 @@ describe('SubTrack Backend API (Integration)', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ status: PaymentStatus.PAID, paidDate: '2026-12-03' })
       .expect(409);
+  });
+
+  it('registers notification device, updates preferences, lists logs, and serves calendar projection', async () => {
+    const token = signUserToken();
+    const deviceId = '77777777-7777-4777-8777-777777777777';
+
+    // Invalid Expo push token fails DTO validation
+    await request(app.getHttpServer())
+      .post('/api/v1/notifications/register-device')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        pushToken: 'invalid-token',
+        platform: DevicePlatform.ANDROID,
+      })
+      .expect(400);
+
+    mockPrisma.notificationDevice.upsert.mockResolvedValueOnce({
+      id: deviceId,
+      userId: mockUser.id,
+      pushToken: 'ExponentPushToken[abc123456]',
+      platform: DevicePlatform.ANDROID,
+      deviceName: 'Pixel 9',
+      timezone: 'Asia/Kolkata',
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const regRes = await request(app.getHttpServer())
+      .post('/api/v1/notifications/register-device')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        pushToken: 'ExponentPushToken[abc123456]',
+        platform: DevicePlatform.ANDROID,
+        deviceName: 'Pixel 9',
+        timezone: 'Asia/Kolkata',
+      })
+      .expect(201);
+
+    expect(regRes.body.id).toBe(deviceId);
+
+    mockPrisma.user.update.mockResolvedValueOnce({
+      ...mockUser,
+      notificationsEnabled: true,
+      defaultReminderDays: [7, 1, 0],
+      timezone: 'America/New_York',
+    });
+    mockPrisma.notificationDevice.findMany.mockResolvedValueOnce([regRes.body]);
+
+    const prefRes = await request(app.getHttpServer())
+      .patch('/api/v1/notifications/preferences')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        defaultReminderDays: [0, 7, 1],
+        timezone: 'America/New_York',
+      })
+      .expect(200);
+
+    expect(prefRes.body.defaultReminderDays).toEqual([7, 1, 0]);
+    expect(prefRes.body.timezone).toBe('America/New_York');
+    expect(prefRes.body.devices).toHaveLength(1);
+
+    mockPrisma.notificationDevice.findFirst.mockResolvedValueOnce({ id: deviceId });
+    mockPrisma.notificationDevice.delete.mockResolvedValueOnce({ id: deviceId });
+
+    const delDevRes = await request(app.getHttpServer())
+      .delete(`/api/v1/notifications/devices/${deviceId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(delDevRes.body.deleted).toBe(true);
+
+    mockPrisma.notificationLog.findMany.mockResolvedValueOnce([
+      {
+        id: 'log-1',
+        subscriptionId: 'sub-1',
+        status: NotificationDeliveryStatus.SENT,
+        scheduledAt: new Date(),
+        sentAt: new Date(),
+      },
+    ]);
+    const logsRes = await request(app.getHttpServer())
+      .get('/api/v1/notifications/logs')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(logsRes.body).toHaveLength(1);
+
+    mockPrisma.subscription.findMany.mockResolvedValueOnce([
+      {
+        id: '88888888-8888-4888-8888-888888888888',
+        userId: mockUser.id,
+        serviceName: 'Spotify',
+        catalogId: 'spotify',
+        brandColor: '#1DB954',
+        category: {
+          id: 'cat-1',
+          slug: 'music',
+          name: 'Music',
+          color: '#10B981',
+        },
+        amount: new Prisma.Decimal('119.00'),
+        currency: 'INR',
+        billingFrequency: BillingFrequency.MONTHLY,
+        customIntervalEvery: null,
+        customIntervalUnit: null,
+        nextPaymentDate: new Date(Date.UTC(2026, 11, 14)),
+        status: SubscriptionStatus.ACTIVE,
+        isTrial: false,
+        trialEndDate: null,
+      },
+    ]);
+
+    const calRes = await request(app.getHttpServer())
+      .get('/api/v1/calendar')
+      .query({ year: 2027, month: 2 })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    expect(calRes.body.year).toBe(2027);
+    expect(calRes.body.month).toBe(2);
+    expect(calRes.body.monthExpectedTotal).toBe(119);
+    expect(calRes.body.items[0].date).toBe('2027-02-14');
   });
 });

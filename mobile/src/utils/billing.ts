@@ -46,26 +46,86 @@ export function calculateNextRenewalDate(
   frequency: BillingFrequency,
   customInterval?: CustomInterval,
 ): string {
+  return advanceBillingCycles(fromDate, 1, frequency, customInterval);
+}
+
+/**
+ * Advances an anchor date by `cycles` repetitions while keeping month-end day anchoring.
+ */
+export function advanceBillingCycles(
+  anchorDate: string,
+  cycles: number,
+  frequency: BillingFrequency,
+  customInterval?: CustomInterval,
+): string {
+  if (cycles === 0) return anchorDate;
+
   switch (frequency) {
     case 'weekly':
-      return addDaysToDateString(fromDate, 7);
+      return addDaysToDateString(anchorDate, cycles * 7);
     case 'monthly':
-      return addMonthsCalendar(fromDate, 1);
+      return addMonthsCalendar(anchorDate, cycles);
     case 'quarterly':
-      return addMonthsCalendar(fromDate, 3);
+      return addMonthsCalendar(anchorDate, cycles * 3);
     case 'half_yearly':
-      return addMonthsCalendar(fromDate, 6);
+      return addMonthsCalendar(anchorDate, cycles * 6);
     case 'yearly':
-      return addMonthsCalendar(fromDate, 12);
+      return addMonthsCalendar(anchorDate, cycles * 12);
     case 'custom': {
       const every = Math.max(1, customInterval?.every ?? 1);
       const unit = customInterval?.unit ?? 'months';
-      if (unit === 'days') return addDaysToDateString(fromDate, every);
-      if (unit === 'weeks') return addDaysToDateString(fromDate, every * 7);
-      if (unit === 'months') return addMonthsCalendar(fromDate, every);
-      return addMonthsCalendar(fromDate, every * 12);
+      if (unit === 'days') return addDaysToDateString(anchorDate, cycles * every);
+      if (unit === 'weeks') return addDaysToDateString(anchorDate, cycles * every * 7);
+      if (unit === 'months') return addMonthsCalendar(anchorDate, cycles * every);
+      return addMonthsCalendar(anchorDate, cycles * every * 12);
     }
   }
+}
+
+export function projectRecurringDatesInWindow(
+  anchorDate: string,
+  windowStart: string,
+  windowEnd: string,
+  frequency: BillingFrequency,
+  customInterval?: CustomInterval,
+): string[] {
+  if (windowEnd < windowStart || anchorDate > windowEnd) {
+    return [];
+  }
+
+  let startCycle = 0;
+  if (anchorDate < windowStart) {
+    const startDaysDiff = Math.floor(
+      (parseDateOnly(windowStart).getTime() - parseDateOnly(anchorDate).getTime()) /
+        (1000 * 60 * 60 * 24),
+    );
+    if (frequency === 'weekly') {
+      startCycle = Math.max(0, Math.floor(startDaysDiff / 7));
+    } else if (
+      frequency === 'custom' &&
+      (customInterval?.unit === 'days' || customInterval?.unit === 'weeks')
+    ) {
+      const every = Math.max(1, customInterval.every);
+      const stepDays = customInterval.unit === 'weeks' ? every * 7 : every;
+      startCycle = Math.max(0, Math.floor(startDaysDiff / stepDays));
+    }
+  }
+
+  const dates: string[] = [];
+  const maxSteps = 500;
+  for (let i = 0; i < maxSteps; i++) {
+    const dateStr = advanceBillingCycles(
+      anchorDate,
+      startCycle + i,
+      frequency,
+      customInterval,
+    );
+    if (dateStr > windowEnd) break;
+    if (dateStr >= windowStart) {
+      dates.push(dateStr);
+    }
+  }
+  return dates;
 }
 
 export function getDaysUntil(isoDate: string, referenceDate = new Date()): number {

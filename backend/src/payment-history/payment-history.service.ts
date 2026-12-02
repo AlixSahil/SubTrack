@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 
 import {
@@ -12,6 +13,7 @@ import {
 } from '../common/utils/billing.util';
 import { PaymentStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { ReminderSchedulerService } from '../reminders/reminder-scheduler.service';
 import { QueryPaymentHistoryDto } from './dto/query-payment-history.dto';
 import { RecordPaymentDto } from './dto/record-payment.dto';
 
@@ -30,7 +32,10 @@ function assertValidDate(isoDate: string, fieldName: string): Date {
 
 @Injectable()
 export class PaymentHistoryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly reminderScheduler?: ReminderSchedulerService,
+  ) {}
 
   async findAll(userId: string, query: QueryPaymentHistoryDto) {
     const skip = (query.page - 1) * query.limit;
@@ -148,6 +153,10 @@ export class PaymentHistoryService {
 
       return created;
     });
+
+    if (shouldAdvanceCycle && this.reminderScheduler) {
+      await this.reminderScheduler.syncForSubscription(subscription.id);
+    }
 
     return {
       payment: {

@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -5,13 +6,18 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
+import { CalendarModule } from './calendar/calendar.module';
 import { CategoriesModule } from './categories/categories.module';
 import { validateEnv } from './config/env.validation';
 import { HealthModule } from './health/health.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PaymentHistoryModule } from './payment-history/payment-history.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { RemindersModule } from './reminders/reminders.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { UsersModule } from './users/users.module';
+
+const isTestEnv = process.env.NODE_ENV === 'test';
 
 @Module({
   imports: [
@@ -28,6 +34,24 @@ import { UsersModule } from './users/users.module';
         },
       ],
     }),
+    ...(isTestEnv
+      ? []
+      : [
+          BullModule.forRootAsync({
+            inject: [ConfigService],
+            useFactory: (config: ConfigService) => {
+              const password = config.get<string>('REDIS_PASSWORD');
+              return {
+                connection: {
+                  host: config.get<string>('REDIS_HOST') ?? 'localhost',
+                  port: config.get<number>('REDIS_PORT') ?? 6379,
+                  ...(password ? { password } : {}),
+                  maxRetriesPerRequest: null,
+                },
+              };
+            },
+          }),
+        ]),
     PrismaModule,
     AuthModule,
     UsersModule,
@@ -35,6 +59,9 @@ import { UsersModule } from './users/users.module';
     SubscriptionsModule,
     PaymentHistoryModule,
     BillingModule,
+    CalendarModule,
+    NotificationsModule,
+    RemindersModule,
     HealthModule,
   ],
   providers: [

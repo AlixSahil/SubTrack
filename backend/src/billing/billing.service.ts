@@ -7,24 +7,12 @@ import {
   parseDateOnly,
   roundMoney,
 } from '../common/utils/billing.util';
+import { getTodayInTimeZone } from '../common/utils/timezone.util';
 import { SubscriptionStatus, User } from '../generated/prisma/client';
 import { QueryPaymentHistoryDto } from '../payment-history/dto/query-payment-history.dto';
 import { RecordPaymentDto } from '../payment-history/dto/record-payment.dto';
 import { PaymentHistoryService } from '../payment-history/payment-history.service';
 import { PrismaService } from '../prisma/prisma.service';
-
-function getTodayInTimezone(timezone: string, referenceDate = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone || 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(referenceDate);
-  } catch {
-    return formatDateOnly(referenceDate);
-  }
-}
 
 @Injectable()
 export class BillingService {
@@ -34,7 +22,7 @@ export class BillingService {
   ) {}
 
   async getUpcoming(user: User, days = 30, referenceDate = new Date()) {
-    const todayStr = getTodayInTimezone(user.timezone, referenceDate);
+    const todayStr = getTodayInTimeZone(user.timezone, referenceDate);
     const windowEndStr = addDaysToDateOnly(todayStr, days);
     const todayMs = parseDateOnly(todayStr).getTime();
 

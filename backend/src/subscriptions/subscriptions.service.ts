@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 
 import { FREE_PLAN_ACTIVE_LIMIT } from '../auth/auth.controller';
@@ -19,6 +20,7 @@ import {
   User,
 } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { ReminderSchedulerService } from '../reminders/reminder-scheduler.service';
 import { CreateSubscriptionDto } from './dto/create-subscription.dto';
 import { QuerySubscriptionsDto, SubscriptionSortField } from './dto/query-subscriptions.dto';
 import { UpdateSubscriptionDto } from './dto/update-subscription.dto';
@@ -42,7 +44,10 @@ type SubscriptionWithRelations = Prisma.SubscriptionGetPayload<{
 
 @Injectable()
 export class SubscriptionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly reminderScheduler?: ReminderSchedulerService,
+  ) {}
 
   async findAll(user: User, query: QuerySubscriptionsDto) {
     const skip = (query.page - 1) * query.limit;
@@ -183,6 +188,10 @@ export class SubscriptionsService {
       return sub;
     });
 
+    if (this.reminderScheduler) {
+      await this.reminderScheduler.syncForSubscription(created.id);
+    }
+
     return this.serialize(created);
   }
 
@@ -284,6 +293,10 @@ export class SubscriptionsService {
       });
     });
 
+    if (this.reminderScheduler) {
+      await this.reminderScheduler.syncForSubscription(updated.id);
+    }
+
     return this.serialize(updated);
   }
 
@@ -324,6 +337,10 @@ export class SubscriptionsService {
       },
     });
 
+    if (this.reminderScheduler) {
+      await this.reminderScheduler.syncForSubscription(updated.id);
+    }
+
     return this.serialize(updated);
   }
 
@@ -334,6 +351,10 @@ export class SubscriptionsService {
     });
     if (!existing) {
       throw new NotFoundException('Subscription not found.');
+    }
+
+    if (this.reminderScheduler) {
+      await this.reminderScheduler.removeSubscriptionJobs(existing.id);
     }
 
     await this.prisma.subscription.delete({ where: { id: existing.id } });

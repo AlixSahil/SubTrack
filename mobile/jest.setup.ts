@@ -83,9 +83,26 @@ jest.mock('expo-localization', () => ({
 }));
 
 jest.mock('expo-notifications', () => ({
+  AndroidImportance: { HIGH: 6 },
   getPermissionsAsync: jest.fn(async () => ({ status: 'undetermined' })),
   requestPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
+  setNotificationChannelAsync: jest.fn(async () => null),
+  getExpoPushTokenAsync: jest.fn(async () => ({ data: 'ExponentPushToken[test-token]' })),
+  addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   setNotificationHandler: jest.fn(),
+}));
+
+jest.mock('expo-device', () => ({
+  isDevice: false,
+  modelName: 'Test Simulator',
+}));
+
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: {
+    expoConfig: { extra: {} },
+    easConfig: {},
+  },
 }));
 
 jest.mock('expo-web-browser', () => ({

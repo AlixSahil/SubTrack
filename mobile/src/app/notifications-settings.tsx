@@ -1,44 +1,101 @@
-import * as Notifications from 'expo-notifications';
-import { Bell, Check, Smartphone } from 'lucide-react-native';
-import React from 'react';
+import { Bell, Check, RefreshCw, Smartphone, Trash2 } from 'lucide-react-native';
+import React, { useState } from 'react';
 import { Platform, Pressable, Switch, Text, View } from 'react-native';
 
 import { AppHeader } from '@/components/ui/AppHeader';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { REMINDER_DAY_OPTIONS } from '@/constants/catalog';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useWorkspaceData, useWorkspaceMutations } from '@/hooks/useSubTrackData';
+import {
+  useNotificationPreferences,
+  useWorkspaceData,
+  useWorkspaceMutations,
+} from '@/hooks/useSubTrackData';
+import { getDeviceTimeZone, registerForPushNotificationsAsync } from '@/services/pushNotifications';
 import { useToastStore } from '@/store/toastStore';
 
 export default function NotificationsSettingsScreen() {
   const { colors } = useAppTheme();
-  const { user } = useWorkspaceData();
-  const { updateProfile } = useWorkspaceMutations();
+  const { isDemoMode, user } = useWorkspaceData();
+  const prefs = useNotificationPreferences();
+  const {
+    updateNotificationPreferences,
+    registerPushDevice,
+    removePushDevice,
+  } = useWorkspaceMutations();
   const showToast = useToastStore((s) => s.showToast);
+  const [syncingDevice, setSyncingDevice] = useState(false);
 
-  const enabled = user?.notificationsEnabled ?? false;
-  const selectedDays = user?.defaultReminderDays ?? [7, 3, 1, 0];
+  const enabled = prefs.notificationsEnabled;
+  const selectedDays = prefs.defaultReminderDays;
+  const activeTimezone = prefs.timezone || user?.timezone || getDeviceTimeZone();
+
+  const handleRegisterCurrentDevice = async (quiet = false): Promise<boolean> => {
+    setSyncingDevice(true);
+    try {
+      const outcome = await registerForPushNotificationsAsync();
+      if (outcome.status === 'granted') {
+        if (!isDemoMode) {
+          await registerPushDevice.mutateAsync({
+            pushToken: outcome.pushToken,
+            platform: outcome.platform,
+            deviceName: outcome.deviceName,
+            timezone: outcome.timezone,
+          });
+        }
+        if (!quiet) {
+          showToast({
+            type: 'success',
+            title: 'Push device synced',
+            message: `${outcome.deviceName} registered for ${outcome.timezone} alerts.`,
+          });
+        }
+        return true;
+      }
+
+      if (!quiet) {
+        showToast({
+          type: outcome.status === 'denied' ? 'warning' : 'info',
+          title: outcome.status === 'denied' ? 'Permission denied' : 'Device notice',
+          message: outcome.reason,
+        });
+      }
+      return outcome.status !== 'denied';
+    } catch (err) {
+      if (!quiet) {
+        showToast({
+          type: 'error',
+          title: 'Sync failed',
+          message: err instanceof Error ? err.message : 'Could not register push device.',
+        });
+      }
+      return false;
+    } finally {
+      setSyncingDevice(false);
+    }
+  };
 
   const handleToggleMaster = async (next: boolean) => {
-    if (next && Platform.OS !== 'web') {
-      try {
-        const res = await Notifications.requestPermissionsAsync();
-        if (res.status !== 'granted') {
-          showToast({
-            type: 'warning',
-            title: 'Permission denied',
-            message: 'Enable notifications in your device settings to receive push reminders.',
-          });
-          return;
-        }
-      } catch {
-        // Continue state update on platforms without native prompt
+    if (next) {
+      const allowedOrFallback = await handleRegisterCurrentDevice(true);
+      if (!allowedOrFallback) {
+        showToast({
+          type: 'warning',
+          title: 'Permission denied',
+          message: 'Enable notifications in your device settings to receive push reminders.',
+        });
+        return;
       }
     }
+
     try {
-      await updateProfile.mutateAsync({ notificationsEnabled: next });
+      await updateNotificationPreferences.mutateAsync({
+        notificationsEnabled: next,
+        timezone: activeTimezone,
+      });
       showToast({
         type: 'success',
         title: next ? 'Renewal reminders enabled' : 'Renewal reminders paused',
@@ -52,12 +109,33 @@ export default function NotificationsSettingsScreen() {
     }
   };
 
-  const toggleDay = (day: number) => {
+  const toggleDay = async (day: number) => {
     const exists = selectedDays.includes(day);
     const next = exists
       ? selectedDays.filter((d) => d !== day)
       : [...selectedDays, day].sort((a, b) => b - a);
-    void updateProfile.mutateAsync({ defaultReminderDays: next });
+    try {
+      await updateNotificationPreferences.mutateAsync({ defaultReminderDays: next });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Schedule update failed',
+        message: err instanceof Error ? err.message : 'Unable to update default schedule.',
+      });
+    }
+  };
+
+  const handleRemoveDevice = async (deviceId: string) => {
+    try {
+      await removePushDevice.mutateAsync(deviceId);
+      showToast({ type: 'success', title: 'Device removed' });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Remove failed',
+        message: err instanceof Error ? err.message : 'Unable to remove device.',
+      });
+    }
   };
 
   return (
@@ -88,7 +166,7 @@ export default function NotificationsSettingsScreen() {
                   Renewal push alerts
                 </Text>
                 <Text style={{ fontSize: 12, color: colors.textSecondary }}>
-                  Timezone: {user?.timezone ?? 'Asia/Kolkata'}
+                  Timezone: {activeTimezone}
                 </Text>
               </View>
             </View>
@@ -113,7 +191,7 @@ export default function NotificationsSettingsScreen() {
               return (
                 <Pressable
                   key={opt.days}
-                  onPress={() => toggleDay(opt.days)}
+                  onPress={() => void toggleDay(opt.days)}
                   style={{
                     flexDirection: 'row',
                     alignItems: 'center',
@@ -150,34 +228,129 @@ export default function NotificationsSettingsScreen() {
         </Card>
 
         <Card padding={16}>
-          <View style={{ gap: 10 }}>
-            <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
-              Registered devices
-            </Text>
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: 12,
-                borderRadius: 12,
-                backgroundColor: colors.elevated,
-              }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <Smartphone size={18} color={colors.textSecondary} />
-                <View>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
-                    Current device ({Platform.OS.toUpperCase()})
-                  </Text>
-                  <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                    Expo Push token sync activates in Phase 4
-                  </Text>
-                </View>
+          <View style={{ gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
+                  Registered devices
+                </Text>
+                <Text style={{ fontSize: 12, color: colors.textSecondary }}>
+                  Sync this device to receive renewal and trial alerts.
+                </Text>
               </View>
-              <Badge label={enabled ? 'Active' : 'Paused'} tone={enabled ? 'success' : 'neutral'} />
+              <Button
+                label="Sync"
+                size="sm"
+                variant="secondary"
+                loading={syncingDevice}
+                leftIcon={<RefreshCw size={14} color={colors.text} />}
+                onPress={() => void handleRegisterCurrentDevice(false)}
+              />
             </View>
+
+            {isDemoMode || prefs.devices.length === 0 ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: 12,
+                  borderRadius: 12,
+                  backgroundColor: colors.elevated,
+                }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                  <Smartphone size={18} color={colors.textSecondary} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+                      Current session ({Platform.OS.toUpperCase()})
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                      {isDemoMode
+                        ? 'Demo mode active — sign in on Android/iOS to sync Expo push tokens'
+                        : 'No remote push tokens synced yet. Tap Sync on a physical device.'}
+                    </Text>
+                  </View>
+                </View>
+                <Badge label={enabled ? 'Ready' : 'Paused'} tone={enabled ? 'success' : 'neutral'} />
+              </View>
+            ) : (
+              prefs.devices.map((device) => (
+                <View
+                  key={device.id}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: 12,
+                    borderRadius: 12,
+                    backgroundColor: colors.elevated,
+                    gap: 10,
+                  }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <Smartphone size={18} color={colors.textSecondary} />
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+                        {device.deviceName || `${device.platform} Device`}
+                      </Text>
+                      <Text numberOfLines={1} style={{ fontSize: 11, color: colors.textMuted }}>
+                        {device.platform} · {device.timezone}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Badge
+                      label={device.isActive && enabled ? 'Active' : 'Paused'}
+                      tone={device.isActive && enabled ? 'success' : 'neutral'}
+                    />
+                    <Pressable
+                      onPress={() => void handleRemoveDevice(device.id)}
+                      accessibilityLabel="Remove device"
+                      style={{ padding: 6 }}>
+                      <Trash2 size={15} color={colors.danger} />
+                    </Pressable>
+                  </View>
+                </View>
+              ))
+            )}
           </View>
         </Card>
+
+        {prefs.logs.length > 0 ? (
+          <Card padding={16}>
+            <View style={{ gap: 8 }}>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
+                Recent reminder deliveries
+              </Text>
+              {prefs.logs.slice(0, 4).map((log) => (
+                <View
+                  key={log.id}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingVertical: 6,
+                  }}>
+                  <Text style={{ fontSize: 12, color: colors.textSecondary }}>
+                    {new Date(log.scheduledAt).toLocaleDateString('en-IN', {
+                      day: 'numeric',
+                      month: 'short',
+                    })}
+                  </Text>
+                  <Badge
+                    label={log.status}
+                    tone={
+                      log.status === 'SENT'
+                        ? 'success'
+                        : log.status === 'FAILED'
+                          ? 'danger'
+                          : 'neutral'
+                    }
+                  />
+                </View>
+              ))}
+            </View>
+          </Card>
+        ) : null}
       </View>
     </ScreenContainer>
   );

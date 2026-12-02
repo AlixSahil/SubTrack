@@ -4,13 +4,15 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { SubscriptionCard } from '@/components/subscriptions/SubscriptionCard';
+import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { CATEGORY_MAP } from '@/constants/catalog';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useWorkspaceData } from '@/hooks/useSubTrackData';
-import { Subscription } from '@/types/subscription';
+import { useCalendarMonth, useWorkspaceData } from '@/hooks/useSubTrackData';
+import { CalendarEventItem } from '@/services/subtrackApi';
+import { BillingFrequency, CategoryId, Subscription, SubscriptionStatus } from '@/types/subscription';
 import {
   formatReadableDate,
   formatShortDate,
@@ -19,6 +21,40 @@ import {
 import { formatCurrency, roundMoney } from '@/utils/currency';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function eventToCardSubscription(
+  event: CalendarEventItem,
+  existingMap: Map<string, Subscription>,
+): Subscription {
+  const existing = existingMap.get(event.subscriptionId);
+  if (existing) {
+    return {
+      ...existing,
+      nextPaymentDate: event.eventType === 'TRIAL_END' ? existing.nextPaymentDate : event.date,
+      trialEndDate: event.eventType === 'TRIAL_END' ? event.date : existing.trialEndDate,
+    };
+  }
+  const freq = event.billingFrequency.toLowerCase() as BillingFrequency;
+  const status = event.status.toLowerCase() as SubscriptionStatus;
+  return {
+    id: event.subscriptionId,
+    serviceName: event.serviceName,
+    catalogId: event.catalogId ?? undefined,
+    brandColor: event.brandColor ?? undefined,
+    categoryId: (event.category.slug as CategoryId) ?? 'other',
+    amount: event.amount,
+    currency: event.currency,
+    billingFrequency: freq,
+    startDate: event.date,
+    nextPaymentDate: event.date,
+    status,
+    isTrial: event.isTrial,
+    trialEndDate: event.eventType === 'TRIAL_END' ? event.date : undefined,
+    reminders: [],
+    createdAt: event.date,
+    updatedAt: event.date,
+  };
+}
 
 export default function CalendarScreen() {
   const { colors } = useAppTheme();
@@ -30,48 +66,36 @@ export default function CalendarScreen() {
   const [selectedDate, setSelectedDate] = useState(toDateOnlyString(now));
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
 
-  const currency = user?.preferredCurrency ?? 'INR';
-  const activeOrTrial = useMemo(
-    () => subscriptions.filter((s) => s.status === 'active' || s.status === 'trial'),
-    [subscriptions],
-  );
+  const {
+    data: calendarData,
+    isLoading,
+    isError,
+    errorMessage,
+    refetch,
+  } = useCalendarMonth(cursorYear, cursorMonth + 1);
 
+  const currency = calendarData.currency ?? user?.preferredCurrency ?? 'INR';
   const monthPrefix = `${cursorYear}-${String(cursorMonth + 1).padStart(2, '0')}`;
   const monthLabel = new Date(cursorYear, cursorMonth, 1).toLocaleDateString('en-IN', {
     month: 'long',
     year: 'numeric',
   });
 
-  const renewalsByDate = useMemo(() => {
-    const map = new Map<string, Subscription[]>();
-    for (const sub of activeOrTrial) {
-      const dueDate = sub.isTrial && sub.trialEndDate ? sub.trialEndDate : sub.nextPaymentDate;
-      const list = map.get(dueDate) ?? [];
-      list.push(sub);
-      map.set(dueDate, list);
+  const subById = useMemo(
+    () => new Map(subscriptions.map((sub) => [sub.id, sub])),
+    [subscriptions],
+  );
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarEventItem[]>();
+    for (const day of calendarData.days) {
+      map.set(day.date, day.items);
     }
     return map;
-  }, [activeOrTrial]);
+  }, [calendarData.days]);
 
-  const monthExpectedTotal = useMemo(() => {
-    let total = 0;
-    for (const [dateStr, subs] of renewalsByDate.entries()) {
-      if (dateStr.startsWith(monthPrefix)) {
-        total += subs
-          .filter((s) => !s.isTrial)
-          .reduce((sum, s) => sum + s.amount, 0);
-      }
-    }
-    return roundMoney(total);
-  }, [renewalsByDate, monthPrefix]);
-
-  const monthRenewalCount = useMemo(() => {
-    let count = 0;
-    for (const [dateStr, subs] of renewalsByDate.entries()) {
-      if (dateStr.startsWith(monthPrefix)) count += subs.length;
-    }
-    return count;
-  }, [renewalsByDate, monthPrefix]);
+  const monthExpectedTotal = calendarData.monthExpectedTotal;
+  const monthEventCount = calendarData.items.length;
 
   const daysInMonth = new Date(cursorYear, cursorMonth + 1, 0).getDate();
   const firstWeekday = new Date(cursorYear, cursorMonth, 1).getDay();
@@ -87,25 +111,24 @@ export default function CalendarScreen() {
     return cells;
   }, [firstWeekday, daysInMonth, monthPrefix]);
 
-  const selectedRenewals = renewalsByDate.get(selectedDate) ?? [];
+  const selectedEvents = eventsByDate.get(selectedDate) ?? [];
   const selectedDayTotal = roundMoney(
-    selectedRenewals.filter((s) => !s.isTrial).reduce((sum, s) => sum + s.amount, 0),
-  );
-
-  const upcomingList = useMemo(
-    () =>
-      [...activeOrTrial].sort((a, b) => {
-        const dA = a.isTrial && a.trialEndDate ? a.trialEndDate : a.nextPaymentDate;
-        const dB = b.isTrial && b.trialEndDate ? b.trialEndDate : b.nextPaymentDate;
-        return dA.localeCompare(dB);
-      }),
-    [activeOrTrial],
+    selectedEvents
+      .filter((e) => e.eventType === 'RENEWAL')
+      .reduce((sum, e) => sum + e.amount, 0),
   );
 
   const shiftMonth = (delta: number) => {
     const next = new Date(cursorYear, cursorMonth + delta, 1);
-    setCursorYear(next.getFullYear());
-    setCursorMonth(next.getMonth());
+    const nextYear = next.getFullYear();
+    const nextMonth = next.getMonth();
+    setCursorYear(nextYear);
+    setCursorMonth(nextMonth);
+    if (nextYear === now.getFullYear() && nextMonth === now.getMonth()) {
+      setSelectedDate(toDateOnlyString(now));
+    } else {
+      setSelectedDate(`${nextYear}-${String(nextMonth + 1).padStart(2, '0')}-01`);
+    }
   };
 
   return (
@@ -118,7 +141,10 @@ export default function CalendarScreen() {
               Renewal Calendar
             </Text>
             <Text style={{ fontSize: 13, color: colors.textSecondary }}>
-              {monthRenewalCount} scheduled in {monthLabel}
+              {monthEventCount} scheduled in {monthLabel}
+              {calendarData.trialEndingCount > 0
+                ? ` · ${calendarData.trialEndingCount} trial${calendarData.trialEndingCount > 1 ? 's' : ''}`
+                : ''}
             </Text>
           </View>
 
@@ -254,12 +280,12 @@ export default function CalendarScreen() {
                   if (!cell.day || !cell.iso) {
                     return <View key={`empty-${idx}`} style={{ width: '14.285%', height: 54 }} />;
                   }
-                  const daySubs = renewalsByDate.get(cell.iso) ?? [];
+                  const dayEvents = eventsByDate.get(cell.iso) ?? [];
                   const isSelected = selectedDate === cell.iso;
                   const isToday = toDateOnlyString(now) === cell.iso;
-                  const dayTotal = daySubs
-                    .filter((s) => !s.isTrial)
-                    .reduce((sum, s) => sum + s.amount, 0);
+                  const dayTotal = dayEvents
+                    .filter((e) => e.eventType === 'RENEWAL')
+                    .reduce((sum, e) => sum + e.amount, 0);
 
                   return (
                     <Pressable
@@ -291,14 +317,17 @@ export default function CalendarScreen() {
 
                       {/* Color-coded category dots */}
                       <View style={{ flexDirection: 'row', gap: 3, minHeight: 6 }}>
-                        {daySubs.slice(0, 3).map((s) => (
+                        {dayEvents.slice(0, 3).map((e) => (
                           <View
-                            key={s.id}
+                            key={`${e.subscriptionId}-${e.eventType}`}
                             style={{
                               width: 5,
                               height: 5,
                               borderRadius: 3,
-                              backgroundColor: CATEGORY_MAP[s.categoryId]?.color ?? colors.primary,
+                              backgroundColor:
+                                e.category.color ??
+                                CATEGORY_MAP[e.category.slug as CategoryId]?.color ??
+                                colors.primary,
                             }}
                           />
                         ))}
@@ -319,6 +348,17 @@ export default function CalendarScreen() {
               </View>
             </Card>
 
+            {isError ? (
+              <Card padding={14}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <Text style={{ flex: 1, fontSize: 13, color: colors.danger }}>
+                    {errorMessage ?? 'Unable to sync calendar events.'}
+                  </Text>
+                  <Button label="Retry" size="sm" variant="secondary" onPress={() => void refetch()} />
+                </View>
+              </Card>
+            ) : null}
+
             {/* Selected Day Details */}
             <View style={{ gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -332,7 +372,13 @@ export default function CalendarScreen() {
                 ) : null}
               </View>
 
-              {selectedRenewals.length === 0 ? (
+              {isLoading ? (
+                <Card padding={16}>
+                  <Text style={{ fontSize: 14, color: colors.textSecondary }}>
+                    Loading projected renewals...
+                  </Text>
+                </Card>
+              ) : selectedEvents.length === 0 ? (
                 <Card padding={16}>
                   <Text style={{ fontSize: 14, color: colors.textSecondary }}>
                     No subscriptions scheduled for {formatShortDate(selectedDate)}.
@@ -340,32 +386,32 @@ export default function CalendarScreen() {
                 </Card>
               ) : (
                 <View style={{ gap: 10 }}>
-                  {selectedRenewals.map((sub) => (
+                  {selectedEvents.map((event) => (
                     <SubscriptionCard
-                      key={sub.id}
-                      subscription={sub}
-                      onPress={() => router.push(`/subscription/${sub.id}`)}
+                      key={`${event.subscriptionId}-${event.date}-${event.eventType}`}
+                      subscription={eventToCardSubscription(event, subById)}
+                      onPress={() => router.push(`/subscription/${event.subscriptionId}`)}
                     />
                   ))}
                 </View>
               )}
             </View>
           </>
-        ) : upcomingList.length === 0 ? (
+        ) : calendarData.items.length === 0 ? (
           <EmptyState
             icon={<CalendarIcon size={26} color={colors.primary} />}
-            title="No upcoming renewals"
-            description="Your scheduled renewals will appear here chronologically once you add active subscriptions."
+            title="No renewals in this month"
+            description="Switch months above or add an active recurring subscription to see projected billing dates."
             actionLabel="Add Subscription"
             onAction={() => router.push('/subscription/new')}
           />
         ) : (
           <View style={{ gap: 10 }}>
-            {upcomingList.map((sub) => (
+            {calendarData.items.map((event) => (
               <SubscriptionCard
-                key={sub.id}
-                subscription={sub}
-                onPress={() => router.push(`/subscription/${sub.id}`)}
+                key={`${event.subscriptionId}-${event.date}-${event.eventType}`}
+                subscription={eventToCardSubscription(event, subById)}
+                onPress={() => router.push(`/subscription/${event.subscriptionId}`)}
               />
             ))}
           </View>

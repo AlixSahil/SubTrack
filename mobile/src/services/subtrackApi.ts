@@ -339,3 +339,121 @@ export const billingApi = {
     };
   },
 };
+
+export interface NotificationDeviceModel {
+  id: string;
+  pushToken: string;
+  platform: 'ANDROID' | 'IOS' | 'WEB';
+  deviceName?: string | null;
+  timezone: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface NotificationPreferencesModel {
+  notificationsEnabled: boolean;
+  defaultReminderDays: number[];
+  timezone: string;
+  devices: NotificationDeviceModel[];
+}
+
+export interface NotificationDeliveryLogModel {
+  id: string;
+  subscriptionId: string;
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED';
+  scheduledAt: string;
+  sentAt?: string | null;
+  errorMessage?: string | null;
+}
+
+export interface CalendarEventItem {
+  subscriptionId: string;
+  serviceName: string;
+  catalogId?: string | null;
+  brandColor?: string | null;
+  category: {
+    id: string;
+    slug: string;
+    name: string;
+    color: string;
+  };
+  amount: number;
+  currency: string;
+  billingFrequency: string;
+  date: string;
+  eventType: 'RENEWAL' | 'TRIAL_END';
+  isTrial: boolean;
+  status: string;
+}
+
+export interface CalendarDayBucket {
+  date: string;
+  dailyTotal: number;
+  count: number;
+  items: CalendarEventItem[];
+}
+
+export interface CalendarProjectionResponse {
+  year: number;
+  month: number;
+  windowStart: string;
+  windowEnd: string;
+  timezone: string;
+  currency: string;
+  monthExpectedTotal: number;
+  renewalCount: number;
+  trialEndingCount: number;
+  days: CalendarDayBucket[];
+  items: CalendarEventItem[];
+}
+
+export const notificationsApi = {
+  async registerDevice(payload: {
+    pushToken: string;
+    platform: 'ANDROID' | 'IOS' | 'WEB';
+    deviceName?: string;
+    timezone?: string;
+  }): Promise<NotificationDeviceModel> {
+    return apiRequest<NotificationDeviceModel>('/notifications/register-device', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async listDevices(): Promise<NotificationDeviceModel[]> {
+    return apiRequest<NotificationDeviceModel[]>('/notifications/devices');
+  },
+
+  async removeDevice(id: string): Promise<{ deleted: boolean; id: string }> {
+    return apiRequest<{ deleted: boolean; id: string }>(`/notifications/devices/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getPreferences(): Promise<NotificationPreferencesModel> {
+    return apiRequest<NotificationPreferencesModel>('/notifications/preferences');
+  },
+
+  async updatePreferences(patch: {
+    notificationsEnabled?: boolean;
+    defaultReminderDays?: number[];
+    timezone?: string;
+  }): Promise<NotificationPreferencesModel> {
+    return apiRequest<NotificationPreferencesModel>('/notifications/preferences', {
+      method: 'PATCH',
+      body: patch,
+    });
+  },
+
+  async listLogs(): Promise<NotificationDeliveryLogModel[]> {
+    return apiRequest<NotificationDeliveryLogModel[]>('/notifications/logs');
+  },
+};
+
+export const calendarApi = {
+  async getMonth(year: number, month: number): Promise<CalendarProjectionResponse> {
+    return apiRequest<CalendarProjectionResponse>('/calendar', {
+      query: { year, month },
+    });
+  },
+};

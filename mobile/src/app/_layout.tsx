@@ -1,17 +1,22 @@
 import '@/global.css';
 
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { ToastHost } from '@/components/ui/ToastHost';
 import { Palette } from '@/constants/theme';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { authApi } from '@/services/subtrackApi';
+import {
+  addNotificationResponseListener,
+  configureNotificationHandler,
+  registerForPushNotificationsAsync,
+} from '@/services/pushNotifications';
+import { authApi, notificationsApi } from '@/services/subtrackApi';
 import { getSupabaseClient, isSupabaseConfigured } from '@/services/supabase';
 import { useAppStore } from '@/store/appStore';
 
@@ -34,14 +39,49 @@ export default function RootLayout() {
 
   const hydrate = useAppStore((s) => s.hydrate);
   const hydrated = useAppStore((s) => s.hydrated);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const isDemoMode = useAppStore((s) => s.isDemoMode);
+  const user = useAppStore((s) => s.user);
   const setAuthenticatedUser = useAppStore((s) => s.setAuthenticatedUser);
   const { scheme, isDark } = useAppTheme();
+  const syncedUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    configureNotificationHandler();
+    const unsubscribeTap = addNotificationResponseListener((subscriptionId) => {
+      router.push(`/subscription/${subscriptionId}`);
+    });
+    return () => {
+      unsubscribeTap();
+    };
+  }, []);
 
   useEffect(() => {
     void hydrate().finally(() => {
       SplashScreen.hideAsync().catch(() => {});
     });
   }, [hydrate]);
+
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated || isDemoMode || !user?.notificationsEnabled) {
+      return;
+    }
+    if (syncedUserIdRef.current === user.id) return;
+    syncedUserIdRef.current = user.id;
+
+    void registerForPushNotificationsAsync().then((outcome) => {
+      if (outcome.status === 'granted') {
+        void notificationsApi
+          .registerDevice({
+            pushToken: outcome.pushToken,
+            platform: outcome.platform,
+            deviceName: outcome.deviceName,
+            timezone: outcome.timezone,
+          })
+          .catch(() => undefined);
+      }
+    });
+  }, [hydrated, isAuthenticated, isDemoMode, user?.id, user?.notificationsEnabled]);
 
   useEffect(() => {
     if (!isSupabaseConfigured()) return;

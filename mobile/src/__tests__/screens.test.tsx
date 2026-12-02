@@ -8,6 +8,7 @@ import HomeDashboardScreen from '@/app/(tabs)/index';
 import InsightsScreen from '@/app/(tabs)/insights';
 import SettingsScreen from '@/app/(tabs)/settings';
 import SubscriptionsScreen from '@/app/(tabs)/subscriptions';
+import NotificationsSettingsScreen from '@/app/notifications-settings';
 import { useAppStore } from '@/store/appStore';
 
 jest.mock('expo-router', () => ({
@@ -82,5 +83,18 @@ describe('Phase 1 & 3 Core Screens', () => {
     expect(settings.getByText('Settings')).toBeTruthy();
     await fireEvent.press(settings.getByText('Dark'));
     expect(useAppStore.getState().themeMode).toBe('dark');
+  });
+
+  it('renders Calendar month navigation and Notifications settings cleanly', async () => {
+    useAppStore.getState().enterDemoMode();
+
+    const cal = await renderWithQuery(<CalendarScreen />);
+    await fireEvent.press(cal.getByLabelText('Next month'));
+    expect(cal.getByText('EXPECTED THIS MONTH')).toBeTruthy();
+
+    const notif = await renderWithQuery(<NotificationsSettingsScreen />);
+    expect(notif.getByText('Notification settings')).toBeTruthy();
+    expect(notif.getByText('Renewal push alerts')).toBeTruthy();
+    expect(notif.getByText('Registered devices')).toBeTruthy();
   });
 });

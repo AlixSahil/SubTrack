@@ -1,10 +1,12 @@
 import { DEMO_BUDGET, createDemoSubscriptions } from '@/features/demo/demoData';
+import { buildLocalCalendarProjection } from '@/hooks/useSubTrackData';
 import { useAppStore } from '@/store/appStore';
 import { computeDashboardSummary } from '@/utils/analytics';
 import {
   addMonthsCalendar,
   calculateNextRenewalDate,
   getMonthlyEquivalent,
+  projectRecurringDatesInWindow,
 } from '@/utils/billing';
 
 describe('Billing & Analytics calculations', () => {
@@ -74,5 +76,29 @@ describe('Billing & Analytics calculations', () => {
 
     const dup = useAppStore.getState().markPayment('sub-netflix', 'paid', '2026-12-03');
     expect(dup.ok).toBe(false);
+  });
+
+  it('projects recurring subscription dates accurately into future calendar months', () => {
+    const monthlyEnd = projectRecurringDatesInWindow(
+      '2026-12-31',
+      '2027-02-01',
+      '2027-02-28',
+      'monthly',
+    );
+    expect(monthlyEnd).toEqual(['2027-02-28']);
+
+    const weekly = projectRecurringDatesInWindow(
+      '2027-02-04',
+      '2027-02-01',
+      '2027-02-28',
+      'weekly',
+    );
+    expect(weekly).toEqual(['2027-02-04', '2027-02-11', '2027-02-18', '2027-02-25']);
+
+    const demoSubs = createDemoSubscriptions(new Date(2026, 11, 1));
+    const projectedFeb = buildLocalCalendarProjection(demoSubs, 2027, 2);
+    expect(projectedFeb.renewalCount).toBeGreaterThanOrEqual(7);
+    expect(projectedFeb.monthExpectedTotal).toBeGreaterThan(2000);
+    expect(projectedFeb.trialEndingCount).toBe(0);
   });
 });
